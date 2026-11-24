@@ -1,49 +1,40 @@
 #pragma once
-#include <WiFi.h>
-#include <HTTPClient.h>
-#include <ArduinoJson.h>
+#include <Arduino.h>
 #include "config.h"
 
-bool sendFallAlert(const char* deviceId, float ax, float ay, float az) {
-    if (WiFi.status() != WL_CONNECTED) {
-        Serial.println("[alert] WiFi not connected, skipping HTTP alert");
-        return false;
-    }
-
-    JsonDocument doc;
-    doc["device_id"]    = deviceId;
-    doc["event"]        = "fall_detected";
-    doc["accel_x"]      = ax;
-    doc["accel_y"]      = ay;
-    doc["accel_z"]      = az;
-    doc["timestamp_ms"] = millis();
-
-    String body;
-    serializeJson(doc, body);
-
-    String url = String("http://") + ALERT_HOST + ":" + ALERT_PORT + ALERT_PATH;
-
-    HTTPClient http;
-    http.begin(url);
-    http.addHeader("Content-Type", "application/json");
-    int code = http.POST(body);
-    http.end();
-
-    if (code >= 200 && code < 300) {
-        Serial.printf("[alert] POST %s → %d\n", url.c_str(), code);
-        return true;
-    }
-    Serial.printf("[alert] POST failed: %d\n", code);
-    return false;
-}
-
-void buzzAlert() {
+// Local alarm only; no networking or delays in the sampling path.
+class FallAlarm {
+public:
+    void begin() {
 #if PIN_BUZZER >= 0
-    for (int i = 0; i < 3; i++) {
-        digitalWrite(PIN_BUZZER, HIGH);
-        delay(200);
+        pinMode(PIN_BUZZER, OUTPUT);
         digitalWrite(PIN_BUZZER, LOW);
-        delay(100);
-    }
 #endif
-}
+#if PIN_STATUS_LED >= 0
+        pinMode(PIN_STATUS_LED, OUTPUT);
+        digitalWrite(PIN_STATUS_LED, LOW);
+#endif
+    }
+
+    void trigger(uint32_t now, float peakG) {
+        active = true;
+        startedAt = now;
+        Serial.printf("# POSSIBLE FALL DETECTED,t_ms=%lu,peak_g=%.2f\n",
+                      static_cast<unsigned long>(now), peakG);
+        update(now);
+    }
+
+    void update(uint32_t now) {
+        if (active && uint32_t(now - startedAt) >= ALARM_DURATION_MS) active = false;
+#if PIN_BUZZER >= 0
+        digitalWrite(PIN_BUZZER, active && ((now - startedAt) % 400U < 200U) ? HIGH : LOW);
+#endif
+#if PIN_STATUS_LED >= 0
+        digitalWrite(PIN_STATUS_LED, active ? HIGH : LOW);
+#endif
+    }
+
+private:
+    bool active = false;
+    uint32_t startedAt = 0;
+};

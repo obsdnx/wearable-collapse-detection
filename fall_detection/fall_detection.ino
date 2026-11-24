@@ -1,119 +1,137 @@
-/*
- * Fall Detection Device — ESP32 + MPU6050
- *
- * Required libraries (install via Arduino Library Manager):
- *   - MPU6050 by Electronic Cats
- *   - ArduinoJson by Benoit Blanchon
- *
- * Board: "ESP32 Dev Module" (esp32 by Espressif, install via Boards Manager)
+/* ESP32 + LSM6DS3 fall detection, based on the working raw-I2C sketch.
+ * Open this folder in Arduino IDE. Only the ESP32 board package is required.
+ * Serial Monitor: 460800 baud. Optional outputs are disabled in config.h.
  */
-
 #include <Wire.h>
-#include <WiFi.h>
-#include <MPU6050.h>
-
 #include "config.h"
 #include "fall_detector.h"
 #include "alert.h"
 
-MPU6050 mpu;
+constexpr uint8_t REG_WHO_AM_I = 0x0F;
+constexpr uint8_t REG_CTRL1_XL = 0x10;
+constexpr uint8_t REG_CTRL2_G = 0x11;
+constexpr uint8_t REG_CTRL3_C = 0x12;
+constexpr uint8_t REG_STATUS = 0x1E;
+constexpr uint8_t REG_OUTX_L_G = 0x22;
+
 FallDetector detector;
+FallAlarm fallAlarm;
+uint32_t lastGoodSampleAt = 0;
+uint32_t lastErrorAt = 0;
+bool reportedError = false;
 
-float lastAx = 0, lastAy = 0, lastAz = 0;
+bool writeReg(uint8_t reg, uint8_t value) {
+    Wire.beginTransmission(LSM_ADDR);
+    Wire.write(reg);
+    Wire.write(value);
+    return Wire.endTransmission() == 0;
+}
 
-// ── WiFi ─────────────────────────────────────────────────────────────────────
-void connectWifi() {
-    Serial.printf("[wifi] Connecting to %s", WIFI_SSID);
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-    uint8_t attempts = 0;
-    while (WiFi.status() != WL_CONNECTED && attempts < 30) {
-        delay(500);
-        Serial.print(".");
-        attempts++;
+bool readBytes(uint8_t reg, uint8_t* data, uint8_t length) {
+    Wire.beginTransmission(LSM_ADDR);
+    Wire.write(reg);
+    if (Wire.endTransmission(false) != 0) return false;
+    if (Wire.requestFrom(static_cast<uint8_t>(LSM_ADDR), length) != length) {
+        while (Wire.available()) Wire.read();
+        return false;
     }
-    if (WiFi.status() == WL_CONNECTED) {
-        Serial.printf("\n[wifi] Connected. IP: %s\n", WiFi.localIP().toString().c_str());
-    } else {
-        Serial.println("\n[wifi] Failed — will retry later");
+    for (uint8_t i = 0; i < length; ++i) data[i] = Wire.read();
+    return true;
+}
+
+bool initImu() {
+    uint8_t who = 0;
+    if (!readBytes(REG_WHO_AM_I, &who, 1) || who != 0x69) {
+        Serial.printf("# LSM6DS3 not found at 0x%02X (WHO_AM_I=0x%02X)\n", LSM_ADDR, who);
+        return false;
+    }
+    if (!writeReg(REG_CTRL3_C, 0x01)) return false; // software reset
+    uint32_t started = millis();
+    uint8_t ctrl = 1;
+    do {
+        delay(1);
+        if (!readBytes(REG_CTRL3_C, &ctrl, 1)) return false;
+        if (millis() - started > 100) return false;
+    } while (ctrl & 0x01);
+
+    // ST LSM6DS3: BDU + register auto-increment; 104 Hz on both sensors.
+    // ±8 g: 0.244 mg/LSB. ±2000 degrees/s: 70 mdps/LSB.
+    if (!writeReg(REG_CTRL3_C, 0x44) ||
+        !writeReg(REG_CTRL1_XL, 0x4C) ||
+        !writeReg(REG_CTRL2_G, 0x4C)) return false;
+    delay(300); // let both sensors settle before starting detection
+    return true;
+}
+
+int16_t rawAxis(const uint8_t* bytes) {
+    return static_cast<int16_t>((static_cast<uint16_t>(bytes[1]) << 8) | bytes[0]);
+}
+
+void sensorError(uint32_t now) {
+    detector.resetCandidate();
+    if (!reportedError || uint32_t(now - lastErrorAt) >= 1000U) {
+        Serial.println("# IMU read failed or data stopped; check wiring. Candidate cancelled.");
+        lastErrorAt = now;
+        reportedError = true;
     }
 }
 
-// ── Fall response ─────────────────────────────────────────────────────────────
-void onFall() {
-    Serial.println("!!! FALL DETECTED !!!");
-
-    buzzAlert();
-    digitalWrite(PIN_STATUS_LED, HIGH);
-
-    sendFallAlert("esp32-fall-sensor", lastAx, lastAy, lastAz);
-
-    delay(3000);
-    digitalWrite(PIN_STATUS_LED, LOW);
-}
-
-// ── Setup ─────────────────────────────────────────────────────────────────────
 void setup() {
-    Serial.begin(115200);
-    delay(500);
-    Serial.println("[boot] Fall detection device starting");
-
-    pinMode(PIN_STATUS_LED, OUTPUT);
-#if PIN_BUZZER >= 0
-    pinMode(PIN_BUZZER, OUTPUT);
-#endif
-
+    Serial.begin(SERIAL_BAUD);
+    fallAlarm.begin();
     Wire.begin(PIN_SDA, PIN_SCL);
-    mpu.initialize();
-
-    if (!mpu.testConnection()) {
-        Serial.println("[imu] MPU6050 not found — check wiring!");
-        while (true) {
-            digitalWrite(PIN_STATUS_LED, !digitalRead(PIN_STATUS_LED));
-            delay(200);
-        }
+    Wire.setClock(400000);
+    Wire.setTimeOut(20);
+    while (!initImu()) {
+        Serial.println("# IMU initialization failed; retrying in 1 second");
+        delay(1000);
     }
-    Serial.println("[imu] MPU6050 OK");
-
-    // ±4g range, 100 Hz output
-    mpu.setFullScaleAccelRange(MPU6050_ACCEL_FS_4);
-    mpu.setDLPFMode(MPU6050_DLPF_BW_42);
-    mpu.setRate(9);  // 1000 / (1 + 9) = 100 Hz
-
-    connectWifi();
-
-    for (int i = 0; i < 3; i++) {
-        digitalWrite(PIN_STATUS_LED, HIGH); delay(100);
-        digitalWrite(PIN_STATUS_LED, LOW);  delay(100);
-    }
-
-    Serial.println("[boot] Ready");
+    Serial.println("# Ready: low-g -> impact -> stillness. Local alerts only.");
+    Serial.println("t_ms,ax,ay,az,gx,gy,gz,accel_g,gyro_dps,state,fall,raw_ax,raw_ay,raw_az,raw_gx,raw_gy,raw_gz");
+    lastGoodSampleAt = millis();
 }
 
-// ── Loop ─────────────────────────────────────────────────────────────────────
 void loop() {
-    static uint32_t lastSample   = 0;
-    static uint32_t lastWifiCheck = 0;
     uint32_t now = millis();
+    fallAlarm.update(now);
 
-    // Reconnect WiFi if dropped
-    if (now - lastWifiCheck > 10000) {
-        lastWifiCheck = now;
-        if (WiFi.status() != WL_CONNECTED) WiFi.reconnect();
+    // Consume each fresh sensor pair at its native 104 Hz rather than counting
+    // repeated register values as independent motion/stillness samples.
+    uint8_t status = 0;
+    if (!readBytes(REG_STATUS, &status, 1)) {
+        sensorError(millis());
+        delay(1);
+        return;
+    }
+    if ((status & 0x03) != 0x03) {
+        if (uint32_t(now - lastGoodSampleAt) > MAX_SAMPLE_GAP_MS) sensorError(now);
+        delay(1);
+        return;
     }
 
-    // Sample at SAMPLE_RATE_HZ
-    if (now - lastSample < (uint32_t)(1000 / SAMPLE_RATE_HZ)) return;
-    lastSample = now;
-
-    // Read and convert to g (±4g range → scale = 4.0 / 32768)
-    int16_t rawAx, rawAy, rawAz;
-    mpu.getAcceleration(&rawAx, &rawAy, &rawAz);
-    constexpr float SCALE = 4.0f / 32768.0f;
-    lastAx = rawAx * SCALE;
-    lastAy = rawAy * SCALE;
-    lastAz = rawAz * SCALE;
-
-    if (detector.update(lastAx, lastAy, lastAz)) {
-        onFall();
+    // Gyro at 0x22 followed immediately by acceleration at 0x28.
+    uint8_t data[12];
+    if (!readBytes(REG_OUTX_L_G, data, sizeof(data))) {
+        sensorError(millis());
+        delay(1);
+        return;
     }
+    now = millis();
+    lastGoodSampleAt = now;
+    reportedError = false;
+    float gx = rawAxis(data)     * 0.070f;
+    float gy = rawAxis(data + 2) * 0.070f;
+    float gz = rawAxis(data + 4) * 0.070f;
+    float ax = rawAxis(data + 6) * 0.000244f;
+    float ay = rawAxis(data + 8) * 0.000244f;
+    float az = rawAxis(data + 10)* 0.000244f;
+
+    bool fall = detector.update(ax, ay, az, gx, gy, gz, now);
+    Serial.printf("%lu,%.4f,%.4f,%.4f,%.2f,%.2f,%.2f,%.3f,%.2f,%s,%u,%d,%d,%d,%d,%d,%d\n",
+                  static_cast<unsigned long>(now), ax, ay, az, gx, gy, gz,
+                  detector.accelerationG, detector.angularSpeedDps,
+                  detector.stateName(), fall ? 1U : 0U,
+                  rawAxis(data + 6), rawAxis(data + 8), rawAxis(data + 10),
+                  rawAxis(data), rawAxis(data + 2), rawAxis(data + 4));
+    if (fall) fallAlarm.trigger(now, detector.peakImpactG);
 }

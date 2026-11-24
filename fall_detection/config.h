@@ -1,30 +1,25 @@
 #pragma once
 
-// ── WiFi ──────────────────────────────────────────────────────────────────────
-#define WIFI_SSID       "your_ssid"
-#define WIFI_PASSWORD   "your_password"
+// Same wiring, address and Serial speed as the working LSM6DS3 sketch.
+#define PIN_SDA                    18
+#define PIN_SCL                    5
+#define LSM_ADDR                   0x6B
+#define SERIAL_BAUD                 460800
 
-// ── Alert webhook (HTTP POST, JSON body) ─────────────────────────────────────
-// e.g. https://hooks.zapier.com/... or your own server
-#define ALERT_HOST      "your.server.com"
-#define ALERT_PORT      80
-#define ALERT_PATH      "/fall-alert"
+// Optional active buzzer / LED outputs. Leave disabled unless wired.
+#define PIN_BUZZER                 -1
+#define PIN_STATUS_LED             -1
+#define ALARM_DURATION_MS          3000U
 
-// ── Hardware pins ────────────────────────────────────────────────────────────
-#define PIN_SDA         21
-#define PIN_SCL         22
-#define PIN_BUZZER      25   // GPIO connected to buzzer/LED; set -1 to disable
-#define PIN_STATUS_LED  2    // onboard LED
-
-// ── Fall detection thresholds ────────────────────────────────────────────────
-// All in units of g (1 g ≈ 9.81 m/s²)
-#define FREEFALL_THRESHOLD_G    0.5f   // accel magnitude below this → free-fall
-#define IMPACT_THRESHOLD_G      2.5f   // accel magnitude above this → impact
-#define STILLNESS_THRESHOLD_G   0.3f   // change in magnitude below this → still
-#define FREEFALL_MIN_MS         80     // free-fall must last at least this long
-#define IMPACT_WINDOW_MS        500    // impact must follow free-fall within this window
-#define STILLNESS_DURATION_MS   2000   // must be still this long to confirm fall
-#define ALERT_COOLDOWN_MS       30000  // min ms between consecutive alerts
-
-// ── Sampling ─────────────────────────────────────────────────────────────────
-#define SAMPLE_RATE_HZ  100
+// Starting values for experiments; tune using recordings from the intended mount.
+#define FREEFALL_THRESHOLD_G       0.5f
+#define FREEFALL_MIN_MS            80U
+#define FREEFALL_MAX_MS            1000U
+#define IMPACT_THRESHOLD_G         2.5f
+#define IMPACT_WINDOW_MS           500U
+#define STILLNESS_ACCEL_TOLERANCE_G 0.2f  // magnitude must be near gravity (1 g)
+#define STILLNESS_GYRO_DPS          20.0f // total angular speed
+#define STILLNESS_DURATION_MS      2000U
+#define CONFIRM_WINDOW_MS          5000U // deadline measured from impact
+#define ALERT_COOLDOWN_MS          30000U
+#define MAX_SAMPLE_GAP_MS          100U  // missing data cancels a candidate
