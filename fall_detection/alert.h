@@ -1,12 +1,9 @@
 #pragma once
-#include <Arduino.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include "config.h"
 
-// Sends an HTTP POST with a JSON body describing the fall event.
-// Returns true on 2xx response.
 bool sendFallAlert(const char* deviceId, float ax, float ay, float az) {
     if (WiFi.status() != WL_CONNECTED) {
         Serial.println("[alert] WiFi not connected, skipping HTTP alert");
@@ -14,11 +11,11 @@ bool sendFallAlert(const char* deviceId, float ax, float ay, float az) {
     }
 
     JsonDocument doc;
-    doc["device_id"] = deviceId;
-    doc["event"]     = "fall_detected";
-    doc["accel_x"]   = ax;
-    doc["accel_y"]   = ay;
-    doc["accel_z"]   = az;
+    doc["device_id"]    = deviceId;
+    doc["event"]        = "fall_detected";
+    doc["accel_x"]      = ax;
+    doc["accel_y"]      = ay;
+    doc["accel_z"]      = az;
     doc["timestamp_ms"] = millis();
 
     String body;
@@ -29,7 +26,6 @@ bool sendFallAlert(const char* deviceId, float ax, float ay, float az) {
     HTTPClient http;
     http.begin(url);
     http.addHeader("Content-Type", "application/json");
-
     int code = http.POST(body);
     http.end();
 

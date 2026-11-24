@@ -1,5 +1,4 @@
 #pragma once
-#include <Arduino.h>
 #include "config.h"
 
 enum class FallState {
@@ -32,12 +31,10 @@ struct FallDetector {
 
             case FallState::FREEFALL:
                 if (mag >= FREEFALL_THRESHOLD_G) {
-                    // Free-fall ended too soon — false trigger (e.g. putting device down)
                     if ((now - stateEnteredAt) < FREEFALL_MIN_MS) {
                         state = FallState::NORMAL;
                         break;
                     }
-                    // Free-fall long enough → wait for impact
                     state = FallState::IMPACT_WAIT;
                     stateEnteredAt = now;
                 }
@@ -45,7 +42,6 @@ struct FallDetector {
 
             case FallState::IMPACT_WAIT:
                 if ((now - stateEnteredAt) > IMPACT_WINDOW_MS) {
-                    // No impact arrived in time → not a fall
                     state = FallState::NORMAL;
                     break;
                 }
@@ -61,7 +57,6 @@ struct FallDetector {
                         state = FallState::FALL_CONFIRMED;
                     }
                 } else {
-                    // Movement resumed — reset stillness timer
                     stateEnteredAt = now;
                 }
                 break;
@@ -79,7 +74,7 @@ struct FallDetector {
         return confirmed;
     }
 
-    const char* stateName() const {
+    const char* stateName() {
         switch (state) {
             case FallState::NORMAL:         return "NORMAL";
             case FallState::FREEFALL:       return "FREEFALL";

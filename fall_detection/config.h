@@ -27,4 +27,4 @@
 #define ALERT_COOLDOWN_MS       30000  // min ms between consecutive alerts
 
 // ── Sampling ─────────────────────────────────────────────────────────────────
-#define SAMPLE_RATE_HZ  100            // MPU6050 sample rate
+#define SAMPLE_RATE_HZ  100
