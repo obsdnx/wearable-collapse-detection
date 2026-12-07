@@ -108,6 +108,17 @@ public:
         return "UNKNOWN";
     }
 
+    uint32_t stillnessMs(uint32_t now) const {
+        return state == FallState::STILLNESS_WAIT && stillnessStarted
+            ? uint32_t(now - stillSince) : 0U;
+    }
+
+    uint32_t cooldownRemainingMs(uint32_t now) const {
+        uint32_t elapsed = now - stateEnteredAt;
+        return state == FallState::COOLDOWN && elapsed < ALERT_COOLDOWN_MS
+            ? ALERT_COOLDOWN_MS - elapsed : 0U;
+    }
+
 private:
     uint32_t stateEnteredAt = 0;
     uint32_t lastSampleAt = 0;

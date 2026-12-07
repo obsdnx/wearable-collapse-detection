@@ -1,14 +1,79 @@
 # ESP32 + LSM6DS3 fall detection
 
 Arduino sketch based on the working LSM6DS3 raw-I2C code: **SDA 18, SCL 5,
-address 0x6B, Serial 460800 baud**. No additional sensor library or Wi-Fi setup
-is needed. Alerts go to Serial, with optional local LED / active buzzer outputs.
+address 0x6B, Serial 460800 baud**. No additional sensor library is needed.
+Data and fall flags stream over USB or optional Wi-Fi. Alerts also go to Serial,
+with optional local LED / active buzzer outputs.
 The earlier MPU6050 and HTTP webhook implementation has been replaced.
+
+## System architecture
+
+```mermaid
+flowchart LR
+    IMU[LSM6DS3 accelerometer and gyroscope] -->|I2C, 104 Hz| ESP[ESP32: sample and detect falls]
+    ESP -->|Wi-Fi TCP stream| PHONE[iPhone Personal Hotspot]
+    PHONE -->|Wi-Fi TCP stream| MAC[Mac: Python recorder]
+    ESP -.->|Optional USB serial| MAC
+    MAC --> FILES[CSV recordings and event flags]
+```
+
+The ESP32 performs the low-g → impact → stillness algorithm locally. The iPhone
+provides the shared network; it does not run detection or store recordings. The
+Mac initiates a TCP connection to port 8765 on the ESP32 and saves the live CSV
+stream. No cloud server or internet API is used. The board still needs power
+from USB or a suitable battery supply when collecting wirelessly.
+
+## Stream through an iPhone hotspot
+
+1. On the iPhone, enable **Settings → Personal Hotspot → Allow Others to Join**.
+   Enable **Maximize Compatibility** if available and leave the hotspot settings
+   screen open while connecting. See [Apple's hotspot setup guide](https://support.apple.com/en-us/111785).
+2. Connect the Mac to the same hotspot.
+3. Copy `fall_detection/secrets.example.h` to `fall_detection/secrets.h` and enter
+   the hotspot name and password there. If a local `secrets.h` already exists,
+   use it. That file is ignored by Git; credentials must not go into `config.h`.
+4. Upload the updated sketch over USB (see below). The ESP32 joins the hotspot
+   automatically while continuing to read the sensor.
+5. Open Serial Monitor at **460800 baud**. Look for:
+   `# Wi-Fi ready: --host <ESP32_IP> --tcp-port 8765`.
+6. Run the recorder from the repository folder, substituting the displayed IP:
+
+   ```sh
+   .venv/bin/python tools/record_imu.py --host <ESP32_IP> --label up_down
+   ```
+
+Use the actual IP printed by your board, without angle brackets. Stop with
+**Ctrl+C**. This saves the same CSV columns and detects the same event flags as
+USB recording. The Wi-Fi recorder uses only Python's standard library; the
+virtual environment setup below supports both transports.
+
+Only one Wi-Fi recorder can connect at a time. USB output remains available.
+If the hotspot disconnects, the ESP32 keeps detecting locally and retries Wi-Fi.
+The recorder saves received data and stops on disconnect or 10 seconds without
+valid samples; restart it with the current ESP32 IP once connected again.
+
+This is live streaming, not onboard sample storage: raw samples during an outage
+cannot be recovered. The ESP32 repeats its event counter and most recent fall
+timestamp in every sample, so the recorder can recover a missed alert. These
+values survive Wi-Fi reconnections but reset when the ESP32 reboots. Only the
+latest event's timestamp is retained. A bounded send buffer drops whole outgoing frames if the
+receiver is slow, reports the count when possible, and disconnects after a
+500 ms stalled frame. It preserves partial TCP writes without blocking sensor
+sampling. The CSV `gap_ms` and stream messages help identify missing data.
+The stream is intended for a trusted local hotspot, with no separate login.
+
+If Wi-Fi never becomes ready, check the hotspot name/password and compatibility
+setting. If both devices connect but TCP times out, check that the Mac is on the
+same hotspot and any VPN/firewall settings; try a shared Wi-Fi router to isolate
+hotspot connectivity issues. Without `secrets.h`, the sketch works over USB.
+On macOS, `No route to host` can also occur when local network access is denied.
+Check **System Settings → Privacy & Security → Local Network** for the app running
+the recorder (for example, Terminal or Conductor). See [Apple's permission guide](https://support.apple.com/en-gb/guide/mac-help/mchla4f49138/mac).
 
 ## Upload
 
-1. Open `fall_detection/fall_detection.ino` in Arduino IDE. Keep `config.h`,
-   `fall_detector.h`, and `alert.h` in the same folder.
+1. Open `fall_detection/fall_detection.ino` in Arduino IDE. Keep all the supplied
+   `.h` files in the same folder, including your local `secrets.h` for Wi-Fi.
 2. Install/select the **esp32 by Espressif Systems** board package and select
    your ESP32 board (for a classic ESP32 development board: **ESP32 Dev Module**).
 3. Select the connected USB port and upload. Use **Upload Speed: 115200** if
@@ -67,7 +132,7 @@ python3 -m venv .venv
 Start a recording:
 
 ```sh
-.venv/bin/python tools/record_imu.py --port /dev/cu.usbserial-110 --label walking
+.venv/bin/python tools/record_imu.py --port /dev/cu.usbserial-110 --label walking --show-states
 ```
 
 The ESP32 continues detecting falls while the Mac records. The terminal shows
@@ -76,11 +141,32 @@ sample counts and prints `POSSIBLE FALL` when the device flags an event. Press
 `--list-ports` if the USB port changes; omitting `--port` auto-selects a sole USB
 serial device. Recording uses **460800 baud**, independently of upload speed.
 
+For a live wireless diagnostic session:
+
+```sh
+.venv/bin/python tools/record_imu.py --host <ESP32_IP> --label padded_object_test --show-states
+```
+
+`--show-states` shows each detection stage and current acceleration/angular
+speed. With current firmware it also shows stillness duration and cooldown
+seconds remaining. **COOLDOWN means a fall was already confirmed**; new events
+are ignored until it returns to NORMAL. Rapid repeated drops will therefore
+not produce an alert on every drop.
+
+The repeated `event_id` prevents a missed one-sample `fall=1` flag from hiding an
+event. A counter increase during a session counts as a new event, even if its
+original frame was lost. Events reported when first connecting are clearly
+marked **earlier events**, separately from new events in `session.json` and the
+terminal. They may have been recorded in another session; do not sum earlier
+event counts across sessions as unique falls. Old firmware remains supported,
+but a connection starting in COOLDOWN can only warn that an event was missed.
+
 Each session gets a new timestamped folder under `recordings/` containing:
 
 - `samples.csv`: six scaled axes, six raw integer axes when available, device
   time, host UTC reception time, detector state, and the `fall` flag.
-- `serial.log`: the exact received bytes, including sensor faults and messages.
+- `serial.log`: the exact received bytes from either USB or TCP, including
+  sensor faults and messages (the filename is retained for both transports).
 - `session.json`: port, baud, activity label, sample/event counts and a snapshot
   of the local configuration. This snapshot does not verify what was flashed.
 
@@ -89,9 +175,10 @@ an inferred device restart; normal 32-bit timestamp rollover is handled. Gaps
 over 100 ms are counted. Host time is reception time, not a precise sensor clock.
 Files flush every second and close on Ctrl+C or a reported disconnection.
 
-**The already-uploaded 11-column sketch works with this recorder.** Upload the
-updated sketch to also get `raw_ax` through `raw_gz`: signed 16-bit sensor counts
-before scaling or rounding. Older firmware leaves those columns empty.
+The recorder supports the older 11- and 17-column sketches. Upload the updated
+21-column sketch for raw counts and retained event information. `raw_ax` through
+`raw_gz` are signed 16-bit sensor counts before scaling or rounding. Columns
+unavailable in older firmware are left empty.
 
 Record separate sessions with labels such as `rest`, `walking`, `sitting`, or
 `padded_drop`. Labels describe the activity you supply; the `fall` column is the
@@ -103,13 +190,20 @@ mount consistent when comparing sessions. Recordings are ignored by Git.
 CSV columns are:
 
 ```text
-t_ms,ax,ay,az,gx,gy,gz,accel_g,gyro_dps,state,fall,raw_ax,raw_ay,raw_az,raw_gx,raw_gy,raw_gz
+t_ms,ax,ay,az,gx,gy,gz,accel_g,gyro_dps,state,fall,raw_ax,raw_ay,raw_az,raw_gx,raw_gy,raw_gz,event_id,last_fall_ms,still_ms,cooldown_ms
 ```
 
 Acceleration is in g; gyro values are degrees/s. Lines starting with `#` are
 status/error/event messages, not CSV rows. At rest, expect `accel_g` near 1 and
 `gyro_dps` near 0. If these are far off, investigate mounting, sensor offset or
 wiring before adjusting thresholds.
+
+`event_id` is the number of confirmed events since boot; `last_fall_ms` is the
+latest confirmation time on the device clock (meaningful when `event_id > 0`).
+`still_ms` is the current uninterrupted stillness duration during confirmation;
+`cooldown_ms` is the remaining suppression time. The `fall` flag still marks only
+the individual confirmation sample. Event counters are motion predictions, not
+proof that a person fell.
 
 All tuning values are in `fall_detection/config.h`:
 
@@ -141,7 +235,8 @@ It cannot determine hypoglycemia or the cause of a fall.
 `PIN_BUZZER` and `PIN_STATUS_LED` default to `-1` (disabled). Set them to the pins
 of your connected active buzzer / LED, using appropriate drive circuitry for
 that hardware. The alarm lasts 3 seconds and does not block sampling. A passive
-buzzer would need a tone/PWM driver. Remote notifications are not implemented.
+buzzer would need a tone/PWM driver. The recorder displays streamed fall flags;
+phone push/SMS notifications are not implemented.
 
 ## Checks
 

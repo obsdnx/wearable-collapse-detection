@@ -6,6 +6,9 @@
 #include "config.h"
 #include "fall_detector.h"
 #include "alert.h"
+#include "wifi_stream.h"
+
+const char* CSV_HEADER = "t_ms,ax,ay,az,gx,gy,gz,accel_g,gyro_dps,state,fall,raw_ax,raw_ay,raw_az,raw_gx,raw_gy,raw_gz,event_id,last_fall_ms,still_ms,cooldown_ms";
 
 constexpr uint8_t REG_WHO_AM_I = 0x0F;
 constexpr uint8_t REG_CTRL1_XL = 0x10;
@@ -16,9 +19,12 @@ constexpr uint8_t REG_OUTX_L_G = 0x22;
 
 FallDetector detector;
 FallAlarm fallAlarm;
+WifiStream wifiStream;
 uint32_t lastGoodSampleAt = 0;
 uint32_t lastErrorAt = 0;
 bool reportedError = false;
+uint32_t fallEventId = 0;
+uint32_t lastFallAt = 0;
 
 bool writeReg(uint8_t reg, uint8_t value) {
     Wire.beginTransmission(LSM_ADDR);
@@ -71,6 +77,7 @@ void sensorError(uint32_t now) {
     detector.resetCandidate();
     if (!reportedError || uint32_t(now - lastErrorAt) >= 1000U) {
         Serial.println("# IMU read failed or data stopped; check wiring. Candidate cancelled.");
+        wifiStream.publish("# IMU read failed or data stopped; candidate cancelled.", now);
         lastErrorAt = now;
         reportedError = true;
     }
@@ -86,14 +93,16 @@ void setup() {
         Serial.println("# IMU initialization failed; retrying in 1 second");
         delay(1000);
     }
-    Serial.println("# Ready: low-g -> impact -> stillness. Local alerts only.");
-    Serial.println("t_ms,ax,ay,az,gx,gy,gz,accel_g,gyro_dps,state,fall,raw_ax,raw_ay,raw_az,raw_gx,raw_gy,raw_gz");
+    Serial.println("# Ready: low-g -> impact -> stillness. Detection runs locally.");
+    Serial.println(CSV_HEADER);
+    wifiStream.begin(CSV_HEADER);
     lastGoodSampleAt = millis();
 }
 
 void loop() {
     uint32_t now = millis();
     fallAlarm.update(now);
+    wifiStream.update(now);
 
     // Consume each fresh sensor pair at its native 104 Hz rather than counting
     // repeated register values as independent motion/stillness samples.
@@ -127,11 +136,22 @@ void loop() {
     float az = rawAxis(data + 10)* 0.000244f;
 
     bool fall = detector.update(ax, ay, az, gx, gy, gz, now);
-    Serial.printf("%lu,%.4f,%.4f,%.4f,%.2f,%.2f,%.2f,%.3f,%.2f,%s,%u,%d,%d,%d,%d,%d,%d\n",
+    if (fall) {
+        ++fallEventId;
+        lastFallAt = now;
+    }
+    char line[256];
+    snprintf(line, sizeof(line), "%lu,%.4f,%.4f,%.4f,%.2f,%.2f,%.2f,%.3f,%.2f,%s,%u,%d,%d,%d,%d,%d,%d,%lu,%lu,%lu,%lu",
                   static_cast<unsigned long>(now), ax, ay, az, gx, gy, gz,
                   detector.accelerationG, detector.angularSpeedDps,
                   detector.stateName(), fall ? 1U : 0U,
                   rawAxis(data + 6), rawAxis(data + 8), rawAxis(data + 10),
-                  rawAxis(data), rawAxis(data + 2), rawAxis(data + 4));
+                  rawAxis(data), rawAxis(data + 2), rawAxis(data + 4),
+                  static_cast<unsigned long>(fallEventId),
+                  static_cast<unsigned long>(lastFallAt),
+                  static_cast<unsigned long>(detector.stillnessMs(now)),
+                  static_cast<unsigned long>(detector.cooldownRemainingMs(now)));
+    Serial.println(line);
+    wifiStream.publish(line, now);
     if (fall) fallAlarm.trigger(now, detector.peakImpactG);
 }

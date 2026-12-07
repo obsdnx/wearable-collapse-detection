@@ -6,6 +6,12 @@
 #define LSM_ADDR                   0x6B
 #define SERIAL_BAUD                 460800
 
+// TCP CSV stream for one recorder on the same Wi-Fi network.
+// Credentials belong in secrets.h (gitignored), not this file.
+#define WIFI_STREAM_PORT           8765
+#define WIFI_RETRY_MS              10000U
+#define WIFI_SEND_TIMEOUT_MS       500U
+
 // Optional active buzzer / LED outputs. Leave disabled unless wired.
 #define PIN_BUZZER                 -1
 #define PIN_STATUS_LED             -1
