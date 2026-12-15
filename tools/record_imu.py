@@ -18,19 +18,31 @@ FIELDS = BASE_FIELDS + RAW_FIELDS + EVENT_FIELDS
 STATES = {'NORMAL', 'FREEFALL', 'IMPACT_WAIT', 'STILLNESS_WAIT', 'COOLDOWN'}
 
 
+def stream_token(path=Path(__file__).resolve().parents[1] / 'fall_detection/secrets.h'):
+    """STREAM_TOKEN from the local (gitignored) secrets.h, or '' if not set."""
+    try:
+        match = re.search(r'#define\s+STREAM_TOKEN\s+"([^"]*)"', path.read_text())
+    except OSError:
+        return ''
+    return match[1] if match else ''
+
+
 class TcpConnection:
     """Match the serial reader interface without requiring pySerial for Wi-Fi."""
     in_waiting = 4096
     baudrate = None
     transport = 'tcp'
 
-    def __init__(self, host, port):
+    def __init__(self, host, port, token=''):
         self.address = (host, port)
         self.port = f'tcp://{host}:{port}'
+        self.token = token
         self.socket = None
 
     def open(self):
         self.socket = socket.create_connection(self.address, timeout=5)
+        if self.token:
+            self.socket.sendall(self.token.encode() + b'\n')  # firmware drops clients without it
         self.socket.settimeout(0.2)
 
     def read(self, size):
@@ -246,6 +258,7 @@ def main():
     source.add_argument('--port', help='e.g. /dev/cu.usbserial-110; auto-selects a sole USB port')
     source.add_argument('--host', help='ESP32 IP address shown in Serial Monitor after Wi-Fi connects')
     parser.add_argument('--tcp-port', type=int, default=8765)
+    parser.add_argument('--token', default=None, help='stream token; default: STREAM_TOKEN in fall_detection/secrets.h')
     parser.add_argument('--baud', type=int, default=460800, help='sketch Serial speed, not upload speed')
     parser.add_argument('--label', default='unlabelled', help='activity for this recording, e.g. walking')
     parser.add_argument('--duration', type=float, default=0, help='seconds; default records until Ctrl+C')
@@ -260,7 +273,8 @@ def main():
     if args.host and args.list_ports:
         parser.error('--list-ports is for USB serial, not --host')
     if args.host:
-        connection = TcpConnection(args.host, args.tcp_port)
+        connection = TcpConnection(args.host, args.tcp_port,
+                                   stream_token() if args.token is None else args.token)
     else:
         try:
             import serial
