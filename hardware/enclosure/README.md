@@ -26,3 +26,11 @@ Suggested: PLA or PETG, 0.2 mm layers, 3 walls, 20 % infill.
 - Mount each IMU flat, with the X/Y arrows on its board pointing the same way as the arrows on the lid.
 - The band goes in one end slot, under the case, and out the other end slot.
 - Lids are a friction fit. Add a strip of tape around the seam if one pops off.
+
+## Alternative: XIAO ESP32C3 waist unit
+`xiao/` holds a smaller belt case (66 × 44 × 23.5 mm) for the XIAO ESP32C3 build:
+500 mAh LiPo underneath, a 50 × 36 mm perfboard (XIAO, LSM6DSOX, pushbutton) on shelves,
+lid pegs that clamp the board, and a tunnel for a belt up to 40 mm wide.
+Print `xiao_waist_unit_base.3mf` open side up and `xiao_waist_unit_lid.3mf` flat face down;
+close with 4 × M2 self-tapping screws. Regenerate with `xiao_waist_unit.py` (instructions in
+its docstring).
