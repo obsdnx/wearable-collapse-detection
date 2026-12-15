@@ -21,11 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 FIRMWARE = ROOT / 'fall_detection'
 
 SETTINGS = [
-    ('current', 'Current settings', {}),
-    ('looser', 'Looser free-fall: below 0.7 g for 100 ms',
-     {'FREEFALL_THRESHOLD_G': '0.7f', 'FREEFALL_MIN_MS': '100U'}),
-    ('looser_1s', 'Looser free-fall + 1 s stillness',
-     {'FREEFALL_THRESHOLD_G': '0.7f', 'FREEFALL_MIN_MS': '100U', 'STILLNESS_DURATION_MS': '1000U'}),
+    ('current', 'Firmware: below 0.9 g for 20 ms', {}),
+    ('mid', 'Below 0.7 g for 100 ms', {'FREEFALL_THRESHOLD_G': '0.7f', 'FREEFALL_MIN_MS': '100U'}),
+    ('original', 'Original: below 0.5 g for 80 ms', {'FREEFALL_THRESHOLD_G': '0.5f', 'FREEFALL_MIN_MS': '80U'}),
 ]
 STAGES = ['No low-g', 'Low-g too short', 'No impact after low-g',
           'Impact, but not still long enough', 'Fall detected']
