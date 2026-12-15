@@ -29,6 +29,7 @@ import webbrowser
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from record_imu import FIELDS, EventTracker, Timeline, parse_sample, stream_token, utc_now  # noqa: E402
+import alerts  # noqa: E402
 
 HOTSPOT_CANDIDATES = [f'172.20.10.{i}' for i in range(2, 15)]
 NO_DATA_RECONNECT_S = 5
@@ -146,6 +147,7 @@ class Collector:
         self.detections = deque(maxlen=10)  # (unix time, source, text) for the live view
         self.last_event_id = None
         self.mac_ai = None
+        self.alerts = alerts.AlertManager({})  # replaced in main() with the Telegram config
 
     # ---- recording control (called from HTTP threads) ----
     def start(self, label, notes='', expected='unsure', duration=0):
@@ -254,6 +256,7 @@ class Collector:
             event_id = int(row.get('event_id') or 0)
             if self.last_event_id is not None and event_id > self.last_event_id:
                 self.detections.append((time.time(), 'Rules', 'FALL (impact, then still for 2 s)'))
+                self.alerts.trigger('rules')
             self.last_event_id = event_id
             if self.mac_ai:
                 self.mac_ai.feed(row)
@@ -277,6 +280,8 @@ class Collector:
         with self.lock:
             self.detections.append((time.time(), 'AI', f"{'FALL' if fall else 'not a fall'} "
                                     f"({peak_g:.1f} g, tilt change {tilt:.0f} deg, still {still * 100:.0f}%)"))
+        if fall:
+            self.alerts.trigger('AI')
 
     def connection_lost(self):
         with self.lock:
@@ -305,6 +310,7 @@ class Collector:
                 'recording': rec,
                 'live': [list(p) for p in list(self.recent)[::3]],
                 'messages': list(self.messages),
+                'alert': self.alerts.status(),
                 'detections': [{'age': round(time.time() - t, 1), 'source': src, 'text': txt}
                                for t, src, txt in self.detections],
                 'history': self.history(),
@@ -415,12 +421,23 @@ PAGE = """<!doctype html>
  table{width:100%;border-collapse:collapse;font-size:14px} td,th{text-align:left;padding:4px;border-bottom:1px solid #333}
  canvas{width:100%;margin-top:8px;background:#161616;border-radius:6px}
  #msgs{margin-top:6px;font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap}
+ #ask{position:fixed;inset:0;background:rgba(150,0,0,.94);z-index:10;display:flex;align-items:center;justify-content:center}
+ #ask[hidden]{display:none} .ask-box{max-width:560px;padding:24px;text-align:center}
+ .ask-title{font-size:48px;font-weight:900;color:#fff} .ask-left{font-size:26px;color:#fff;margin:10px 0}
+ .big-ok{background:#2e7d32;color:#fff;font-size:24px} .big-help{background:#111;color:#fff;font-size:24px}
+ button.small{flex:none;padding:8px 12px;font-size:14px;background:#333;color:#eee}
  #alert{font-size:26px;font-weight:800;padding:14px;border-radius:10px;text-align:center}
  #alert.quiet{background:#1f2a1f;color:#7fd07f} #alert.fall{background:#c62828;color:#fff} #alert.watch{background:#5a4a10;color:#ffd666}
  .chips button{flex:none;padding:8px 10px;font-size:14px;font-weight:500;background:#333;color:#eee;margin:4px 4px 0 0}
 </style></head><body>
 <h1>Fall data collection</h1>
-<div class="card"><div id="alert" class="quiet">No fall detected</div><div id="dets" class="muted"></div></div>
+<div id="ask" hidden><div class="ask-box"><div class="ask-title">ARE YOU OK?</div>
+<div id="ask-left" class="ask-left"></div>
+<div class="row"><button id="ok-btn" class="big-ok">✅ I'm OK</button><button id="help-btn" class="big-help">🆘 I need help</button></div>
+<div class="muted" id="ask-note">If nobody answers, your loved ones are messaged.</div></div></div>
+<div class="card"><div id="alert" class="quiet">No fall detected</div><div id="dets" class="muted"></div>
+<div class="row"><button id="test-btn" class="small">🔔 Test alarm</button></div>
+<div id="alog" class="muted"></div></div>
 <div class="card"><div id="conn">Connecting...</div><div id="live" class="muted"></div>
 <canvas id="chart" height="140" aria-label="Live acceleration, last 10 seconds"></canvas>
 <div class="muted">Blue: total acceleration (g), last 10 s. Dashed: 0.5 g free-fall and 2.5 g impact limits.</div>
@@ -472,6 +489,18 @@ $('rec').onclick = () => act('/start', {label: $('label').value, notes: $('notes
   expected: $('expected').value, duration: Number($('duration').value || 0)});
 $('stop').onclick = () => act('/stop', {});
 $('mark').onclick = () => act('/mark', {note: 'mark'});
+$('ok-btn').onclick = () => act('/ok', {});
+$('help-btn').onclick = () => act('/help', {});
+$('test-btn').onclick = () => act('/test-alarm', {});
+let audio = null;
+function beep() {
+  try {
+    audio = audio || new AudioContext();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = 'square'; o.frequency.value = 880; g.gain.value = 0.2;
+    o.connect(g); g.connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.35);
+  } catch (e) {}
+}
 function drawChart(points) {
   const c = $('chart'), dpr = devicePixelRatio || 1, W = c.clientWidth, H = 140;
   c.width = W * dpr; c.height = H * dpr;
@@ -492,6 +521,16 @@ async function refresh() {
   $('conn').innerHTML = s.connected ? `<span class="ok">● ESP32 connected</span> <span class="muted">${esc(s.host)}</span>`
                                     : `<span class="bad">● ESP32 not connected</span><div class="muted">${esc(s.message)}</div>`;
   drawChart(s.live || []);
+  const al2 = s.alert || {};
+  $('ask').hidden = al2.state !== 'checking';
+  if (al2.state === 'checking') {
+    $('ask-left').textContent = `Answer within ${al2.seconds_left} s`;
+    $('ask-note').textContent = al2.telegram ? 'A Telegram message was sent. If nobody answers, your loved ones are messaged.'
+                                             : 'Telegram is not set up: only this page and the Mac alarm are active.';
+    beep();
+  }
+  $('alog').innerHTML = (al2.log || []).map(l => `${esc(l.age)} s ago · ${esc(l.text)}`).join('<br>') +
+    (al2.telegram ? '' : '<br>Telegram alerts: not set up (run tools/alerts.py setup)');
   const dets = s.detections || [], recent = dets.filter(d => d.age < 30);
   const fell = recent.some(d => d.text.startsWith('FALL'));
   const al = $('alert');
@@ -586,12 +625,31 @@ def make_handler(collector, key):
                     error = collector.stop()
                 elif path == '/mark':
                     error = collector.mark(str(body.get('note', '')))
+                elif path == '/ok':
+                    collector.alerts.respond('ok', 'page')
+                    error = None
+                elif path == '/help':
+                    collector.alerts.respond('help', 'page')
+                    error = None
+                elif path == '/test-alarm':
+                    error = None if collector.alerts.trigger('test button') else 'A check is already running or just ended.'
                 else:
                     return self._send(404, {'error': 'not found'})
             except (TypeError, ValueError, OSError) as exc:
                 error = str(exc)
             self._send(200, {'error': error})
     return Handler
+
+
+def alarm_loop(manager):
+    """Escalate on timeout and sound the Mac's alarm while waiting for an answer."""
+    sound = Path('/System/Library/Sounds/Sosumi.aiff')
+    while True:
+        manager.tick()
+        if manager.status()['state'] == 'checking' and sound.exists():
+            subprocess.run(['afplay', '-v', '2', str(sound)], check=False)
+        else:
+            time.sleep(0.5)
 
 
 def current_ip():
@@ -627,6 +685,15 @@ def main():
         collector.mac_ai = MacAi(collector.ai_result)
     except (OSError, subprocess.CalledProcessError) as exc:
         print(f'AI on the Mac disabled (cannot build tools/ai_replay.cpp: {exc})')
+    config = alerts.load_config()
+    sender = alerts.Telegram(config['telegram_token']) if config.get('telegram_token') else None
+    collector.alerts = alerts.AlertManager(config, sender)
+    if sender:
+        stop = threading.Event()
+        threading.Thread(target=sender.poll, args=(collector.alerts.on_telegram, stop), daemon=True).start()
+    print('Telegram alerts:', 'on' if collector.alerts.telegram_ready else
+          'off (run tools/alerts.py setup); the page and Mac alarm still work')
+    threading.Thread(target=alarm_loop, args=(collector.alerts,), daemon=True).start()
     threading.Thread(target=collector.run, daemon=True).start()
 
     key = args.key or secrets.token_urlsafe(12)  # stops other devices on the network using the page
