@@ -19,6 +19,8 @@ import re
 import secrets
 import socket
 import sys
+import subprocess
+import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 import time
@@ -55,6 +57,36 @@ def find_host(hosts, port):
             return None
     with ThreadPoolExecutor(max_workers=64) as pool:
         return next((h for h in pool.map(attempt, hosts) if h), None)
+
+
+class MacAi:
+    """Runs the firmware's AI (tools/ai_replay.cpp + fall_detection/ai_detector.h) on the
+    live stream, so AI verdicts are shown even if the device's message is lost."""
+    def __init__(self, on_result):
+        root = Path(__file__).resolve().parents[1]
+        self.binary = Path(tempfile.gettempdir()) / 'collect_ai_replay'
+        subprocess.run(['c++', '-std=c++17', '-O2', '-I', str(root / 'fall_detection'),
+                        str(root / 'tools/ai_replay.cpp'), '-o', str(self.binary)], check=True)
+        self.on_result = on_result
+        self.proc = None
+
+    def feed(self, row):
+        if self.proc is None or self.proc.poll() is not None:
+            self.proc = subprocess.Popen([self.binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         text=True, bufsize=1)
+            threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
+        self.proc.stdin.write(' '.join(row[k] for k in ('t_ms', 'ax', 'ay', 'az', 'gx', 'gy', 'gz')) + '\n')
+
+    def reset(self):  # new connection: start a fresh detector (no bridging across gaps)
+        if self.proc is not None:
+            self.proc.stdin.close()
+            self.proc = None
+
+    def _read(self, proc):
+        for line in proc.stdout:
+            p = line.split()
+            f = [float(x) for x in p[2:]]
+            self.on_result(p[1] == '1', f[0], f[9], f[8])
 
 
 class TcpLink:
@@ -112,6 +144,8 @@ class Collector:
         self.recent = deque(maxlen=LIVE_SECONDS * 105)   # (t_ms, accel_g, gyro_dps)
         self.messages = deque(maxlen=8)
         self.detections = deque(maxlen=10)  # (unix time, source, text) for the live view
+        self.last_event_id = None
+        self.mac_ai = None
 
     # ---- recording control (called from HTTP threads) ----
     def start(self, label, notes='', expected='unsure', duration=0):
@@ -205,10 +239,7 @@ class Collector:
             if line.startswith('#'):
                 self.message = line.lstrip('# ')
                 self.messages.append(line.lstrip('# '))
-                if line.startswith('# AI:'):
-                    verdict = line[len('# AI: '):].split(' (', 1)
-                    self.detections.append((time.time(), 'AI', verdict[0] + (
-                        ' (' + verdict[1] if len(verdict) > 1 else '')))
+
                 return
             s = self.session
             try:
@@ -219,8 +250,13 @@ class Collector:
                 return
             self.latest = row
             self.recent.append((int(row['t_ms']), float(row['accel_g']), float(row['gyro_dps'])))
-            if row['fall'] == '1':
+            # The fall counter is in every row, so a lost fall=1 row cannot hide an event.
+            event_id = int(row.get('event_id') or 0)
+            if self.last_event_id is not None and event_id > self.last_event_id:
                 self.detections.append((time.time(), 'Rules', 'FALL (impact, then still for 2 s)'))
+            self.last_event_id = event_id
+            if self.mac_ai:
+                self.mac_ai.feed(row)
             if not s:
                 return
             segment, gap = s['timeline'].update(int(row['t_ms']))
@@ -237,9 +273,17 @@ class Collector:
             if s['duration'] and time.monotonic() - s['started'] >= s['duration']:
                 self._finish('duration reached')
 
+    def ai_result(self, fall, peak_g, tilt, still):
+        with self.lock:
+            self.detections.append((time.time(), 'AI', f"{'FALL' if fall else 'not a fall'} "
+                                    f"({peak_g:.1f} g, tilt change {tilt:.0f} deg, still {still * 100:.0f}%)"))
+
     def connection_lost(self):
         with self.lock:
             self.connected_host = None
+            self.last_event_id = None
+            if self.mac_ai:
+                self.mac_ai.reset()
             if self.session:
                 self.session['reconnects'] += 1
 
@@ -579,6 +623,10 @@ def main():
     collector = Collector(args.host, args.tcp_port, args.output_dir, local_ip=mac_ip,
                           serial_port=args.serial,
                           token=stream_token() if args.token is None else args.token)
+    try:
+        collector.mac_ai = MacAi(collector.ai_result)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(f'AI on the Mac disabled (cannot build tools/ai_replay.cpp: {exc})')
     threading.Thread(target=collector.run, daemon=True).start()
 
     key = args.key or secrets.token_urlsafe(12)  # stops other devices on the network using the page

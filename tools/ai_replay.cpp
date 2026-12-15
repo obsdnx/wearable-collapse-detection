@@ -15,6 +15,7 @@ int main() {
             std::printf("%lu %d", static_cast<unsigned long>(r.peakMs), r.fall ? 1 : 0);
             for (float v : r.f) std::printf(" %.6f", v);
             std::printf("\n");
+            std::fflush(stdout);  // live use: deliver each decision immediately
         }
     }
     return 0;
