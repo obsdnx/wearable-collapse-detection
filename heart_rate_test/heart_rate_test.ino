@@ -8,8 +8,8 @@
 #include "MAX30105.h"
 #include "heartRate.h"
 
-#define PIN_SDA            5
-#define PIN_SCL            18
+#define PIN_SDA            18
+#define PIN_SCL            5
 #define SERIAL_BAUD        115200
 #define FINGER_IR_MIN      50000   // IR below this = no finger on the sensor
 #define BPM_MIN            30
