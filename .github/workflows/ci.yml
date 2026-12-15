@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        fqbn: [esp32:esp32:esp32, esp32:esp32:XIAO_ESP32C3]
+        fqbn: ['esp32:esp32:esp32', 'esp32:esp32:XIAO_ESP32C3']
     steps:
       - uses: actions/checkout@v4
       - uses: arduino/setup-arduino-cli@v2
@@ -35,5 +35,5 @@ jobs:
         run: |
           arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core install esp32:esp32 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
-      - name: Compile firmware (without secrets.h: USB-only build)
+      - name: Compile firmware (USB-only build, no secrets.h)
         run: arduino-cli compile --fqbn ${{ matrix.fqbn }} fall_detection
