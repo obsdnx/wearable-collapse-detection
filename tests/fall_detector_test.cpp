@@ -47,9 +47,9 @@ int main() {
         t.hold(1, 3000);
         assert(t.alerts == 0);
     }
-    { // A brief low-g glitch is rejected.
+    { // A low-g glitch shorter than FREEFALL_MIN_MS is rejected.
         Trace t;
-        t.hold(0.1f, 40);
+        t.hold(0.1f, FREEFALL_MIN_MS - 10);
         t.sample(3.5f);
         t.hold(1, 3000);
         assert(t.alerts == 0);
