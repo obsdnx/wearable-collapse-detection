@@ -18,10 +18,10 @@
 inline const char* describeWifiFailure(uint8_t reason) {
     switch (reason) {
         case 0: return "";
-        case 201: return "hotspot not found (name wrong, hotspot off, or 5 GHz only)";
-        case 210: case 211: return "hotspot found but its security mode is not supported";
+        case 201: return "network not found (wrong name, router off, or 5 GHz only)";
+        case 210: case 211: return "network found but its security mode is not supported";
         case 15: case 202: case 204: return "wrong password";
-        case 2: case 203: return "hotspot refused the connection";
+        case 2: case 203: return "router refused the connection";
         case 200: return "signal lost";
         default: return "other";
     }
@@ -158,8 +158,8 @@ private:
             }
         }
         if (!found) {
-            Serial.printf("# \"%s\" NOT visible: check the iPhone name, Allow Others to Join, "
-                          "Maximise Compatibility (2.4 GHz), and keep the hotspot screen open.\n", WIFI_SSID);
+            Serial.printf("# \"%s\" NOT visible: check the network name in secrets.h and that "
+                          "the router broadcasts on 2.4 GHz.\n", WIFI_SSID);
         }
         WiFi.scanDelete();
     }

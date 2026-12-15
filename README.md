@@ -37,7 +37,7 @@ Details: [report notes](docs/report-notes.md), [security assessment](docs/securi
 ```mermaid
 flowchart LR
     IMU[IMU: LSM6DSOX / LSM6DS3 / MPU6050] -->|I2C, ~104 Hz| ESP[ESP32: rules + AI tree on device]
-    ESP -->|Wi-Fi TCP :8765| NET[Home Wi-Fi or iPhone hotspot]
+    ESP -->|Wi-Fi TCP :8765| NET[Home Wi-Fi, 2.4 GHz]
     NET --> PAGE[Mac: tools/collect.py recording page]
     ESP -.->|USB serial, optional| PAGE
     PAGE --> REC[recordings/: CSV + session.json]
@@ -84,8 +84,7 @@ is shorted or reverse-powered: unplug it immediately.
 ## Firmware
 
 1. Copy `fall_detection/secrets.example.h` to `fall_detection/secrets.h` and enter the
-   Wi-Fi name and password (2.4 GHz; for an iPhone hotspot turn on **Maximise
-   Compatibility**) and a random `STREAM_TOKEN` (recorders must send it before receiving
+   Wi-Fi name and password (the ESP32 needs a 2.4 GHz network) and a random `STREAM_TOKEN` (recorders must send it before receiving
    data). `secrets.h` is ignored by Git. Without it, the firmware runs over USB only.
 2. Open `fall_detection/fall_detection.ino` in Arduino IDE with the **esp32 by Espressif**
    package, select **ESP32 Dev Module** (or **XIAO_ESP32C3**) and upload. Use
@@ -103,7 +102,7 @@ The built-in LED on the ESP32 dev board shows status without a computer:
 | Off | No power |
 
 If Wi-Fi fails, the serial output names the cause: network not visible (wrong name,
-hotspot off or 5 GHz only), wrong password, or connection refused. A `BROWNOUT` reset
+router off or 5 GHz only), wrong password, or connection refused. A `BROWNOUT` reset
 reason means the power supply cannot provide enough current.
 
 ## Detection
@@ -140,7 +139,7 @@ python3 -m venv .venv
 .venv/bin/python tools/collect.py --phone
 ```
 
-The page opens in the browser and finds the ESP32 on the iPhone hotspot or the Mac's
+The page opens in the browser and finds the ESP32 on the Mac's
 current network. Add `--serial /dev/cu.usbserial-110` to read over USB instead, `--key`
 to keep the same link between restarts, and `--phone` to allow a phone on the same
 network to open the page. The link contains a random code; on first use it moves into a

@@ -36,7 +36,7 @@ LIVE_SECONDS = 10
 
 
 def candidate_hosts(local_ip):
-    """iPhone hotspot addresses, plus every address on the Mac's current /24 network."""
+    """Every address on the Mac's current /24 network, plus the iPhone hotspot range."""
     hosts = list(HOTSPOT_CANDIDATES)
     if local_ip and not local_ip.startswith('172.20.10.'):
         prefix = local_ip.rsplit('.', 1)[0]
@@ -96,7 +96,7 @@ class Collector:
     """Owns the ESP32 connection and the (at most one) active recording."""
 
     def __init__(self, host, tcp_port, output_dir, local_ip=None, serial_port=None, token=''):
-        self.host = host            # None = search the hotspot and the Mac's own network
+        self.host = host            # None = search the Mac's network (and hotspot range)
         self.searched = False
         self.serial_port = serial_port  # USB instead of Wi-Fi
         self.token = token
@@ -301,7 +301,7 @@ class Collector:
                 if not self.serial_port:
                     with self.lock:
                         self.message = ('ESP32 not found. Check its power and that the Mac '
-                                        'and ESP32 are on the same Wi-Fi network or hotspot.')
+                                        'and ESP32 are on the same Wi-Fi network.')
                 time.sleep(2)
                 continue
             with self.lock:
@@ -532,7 +532,7 @@ def make_handler(collector, key):
 
 
 def current_ip():
-    """The Mac's address on the current network (hotspot or home Wi-Fi)."""
+    """The Mac's address on the current network."""
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(('172.20.10.1', 9))
@@ -543,7 +543,7 @@ def current_ip():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--host', help='ESP32 IP; default searches the iPhone hotspot range')
+    parser.add_argument('--host', help='ESP32 IP; default searches the Mac\'s current network')
     parser.add_argument('--serial', metavar='PORT',
                         help='read over USB instead of Wi-Fi, e.g. /dev/cu.usbserial-110')
     parser.add_argument('--tcp-port', type=int, default=8765)
@@ -551,7 +551,7 @@ def main():
     parser.add_argument('--web-port', type=int, default=8000)
     parser.add_argument('--output-dir', type=Path, default=Path('recordings'))
     parser.add_argument('--phone', action='store_true',
-                        help='also allow the iPhone (on the same hotspot) to open the page')
+                        help='also allow a phone on the same Wi-Fi to open the page')
     parser.add_argument('--no-browser', action='store_true')
     parser.add_argument('--key', help='reuse a link code instead of generating a new one')
     args = parser.parse_args()
@@ -568,7 +568,7 @@ def main():
     local_url = f'http://127.0.0.1:{args.web_port}/?k={key}'
     print(f'\nOpen on this Mac:   {local_url}')
     if args.phone and mac_ip:
-        print(f'Open on the iPhone: http://{mac_ip}:{args.web_port}/?k={key}')
+        print(f'Open on a phone:    http://{mac_ip}:{args.web_port}/?k={key}')
     print('Ctrl+C here stops the collector (an active recording is saved).\n', flush=True)
     if not args.no_browser:
         webbrowser.open(local_url)
