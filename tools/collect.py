@@ -111,6 +111,7 @@ class Collector:
         self.session = None
         self.recent = deque(maxlen=LIVE_SECONDS * 105)   # (t_ms, accel_g, gyro_dps)
         self.messages = deque(maxlen=8)
+        self.detections = deque(maxlen=10)  # (unix time, source, text) for the live view
 
     # ---- recording control (called from HTTP threads) ----
     def start(self, label, notes='', expected='unsure', duration=0):
@@ -204,6 +205,10 @@ class Collector:
             if line.startswith('#'):
                 self.message = line.lstrip('# ')
                 self.messages.append(line.lstrip('# '))
+                if line.startswith('# AI:'):
+                    verdict = line[len('# AI: '):].split(' (', 1)
+                    self.detections.append((time.time(), 'AI', verdict[0] + (
+                        ' (' + verdict[1] if len(verdict) > 1 else '')))
                 return
             s = self.session
             try:
@@ -214,6 +219,8 @@ class Collector:
                 return
             self.latest = row
             self.recent.append((int(row['t_ms']), float(row['accel_g']), float(row['gyro_dps'])))
+            if row['fall'] == '1':
+                self.detections.append((time.time(), 'Rules', 'FALL (impact, then still for 2 s)'))
             if not s:
                 return
             segment, gap = s['timeline'].update(int(row['t_ms']))
@@ -254,6 +261,8 @@ class Collector:
                 'recording': rec,
                 'live': [list(p) for p in list(self.recent)[::3]],
                 'messages': list(self.messages),
+                'detections': [{'age': round(time.time() - t, 1), 'source': src, 'text': txt}
+                               for t, src, txt in self.detections],
                 'history': self.history(),
             }
 
@@ -362,9 +371,12 @@ PAGE = """<!doctype html>
  table{width:100%;border-collapse:collapse;font-size:14px} td,th{text-align:left;padding:4px;border-bottom:1px solid #333}
  canvas{width:100%;margin-top:8px;background:#161616;border-radius:6px}
  #msgs{margin-top:6px;font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap}
+ #alert{font-size:26px;font-weight:800;padding:14px;border-radius:10px;text-align:center}
+ #alert.quiet{background:#1f2a1f;color:#7fd07f} #alert.fall{background:#c62828;color:#fff} #alert.watch{background:#5a4a10;color:#ffd666}
  .chips button{flex:none;padding:8px 10px;font-size:14px;font-weight:500;background:#333;color:#eee;margin:4px 4px 0 0}
 </style></head><body>
 <h1>Fall data collection</h1>
+<div class="card"><div id="alert" class="quiet">No fall detected</div><div id="dets" class="muted"></div></div>
 <div class="card"><div id="conn">Connecting...</div><div id="live" class="muted"></div>
 <canvas id="chart" height="140" aria-label="Live acceleration, last 10 seconds"></canvas>
 <div class="muted">Blue: total acceleration (g), last 10 s. Dashed: 0.5 g free-fall and 2.5 g impact limits.</div>
@@ -436,6 +448,13 @@ async function refresh() {
   $('conn').innerHTML = s.connected ? `<span class="ok">● ESP32 connected</span> <span class="muted">${esc(s.host)}</span>`
                                     : `<span class="bad">● ESP32 not connected</span><div class="muted">${esc(s.message)}</div>`;
   drawChart(s.live || []);
+  const dets = s.detections || [], recent = dets.filter(d => d.age < 30);
+  const fell = recent.some(d => d.text.startsWith('FALL'));
+  const al = $('alert');
+  if (fell) { al.className = 'fall'; al.textContent = '⚠ FALL DETECTED (' + recent.filter(d => d.text.startsWith('FALL')).map(d => d.source).join(' + ') + ')'; }
+  else if (s.state && s.state !== 'NORMAL' && s.state !== 'COOLDOWN') { al.className = 'watch'; al.textContent = 'Checking: ' + s.state; }
+  else { al.className = 'quiet'; al.textContent = s.state === 'COOLDOWN' ? 'Cooldown after a fall (30 s)' : 'No fall detected'; }
+  $('dets').innerHTML = dets.slice().reverse().map(d => `${esc(Math.round(d.age))} s ago · <b>${esc(d.source)}</b>: ${esc(d.text)}`).join('<br>') || 'Detections will appear here.';
   $('msgs').textContent = (s.messages || []).slice(-4).join('\\n');
   $('live').textContent = s.state ? `Detector: ${s.state} | ${s.accel_g.toFixed(2)} g | ${s.gyro_dps.toFixed(0)} deg/s` : '';
   const r = s.recording;
