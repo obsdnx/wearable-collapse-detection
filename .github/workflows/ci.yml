@@ -21,7 +21,7 @@ jobs:
       - name: Recorder tests (Python)
         run: |
           python -m pip install -r requirements.txt
-          python -m unittest tests.test_record_imu tests.test_collect
+          python -m unittest tests.test_record_imu tests.test_collect tests.test_alerts
 
   firmware:
     runs-on: ubuntu-latest

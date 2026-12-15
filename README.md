@@ -158,6 +158,19 @@ detector state, fall flag, event telemetry, `gap_ms`), `serial.log` (raw stream)
 `tools/record_imu.py --port <usb port>` or `--host <ESP32 IP>` records from the command
 line instead.
 
+## Alarm and Telegram alert
+
+When the rules or the AI detect a fall, the recording page shows a full-screen **ARE YOU
+OK?** with a 30 s countdown, the Mac plays an alarm and, if set up, Telegram asks the
+wearer (buttons *I'm OK* / *I need help*). No answer, or *I need help*, messages every
+loved one: only the time and "may have fallen", no sensor data. **Test alarm** on the page
+demonstrates it. Set up once:
+
+1. In Telegram, message **@BotFather**, send `/newbot` and copy the bot token.
+2. The wearer and each loved one open the bot and press **Start**.
+3. `.venv/bin/python tools/alerts.py setup --token <token> --name <wearer's name>` and pick
+   who is who. This writes the gitignored `alerts.json`; restart `tools/collect.py`.
+
 ## Analysis
 
 ```sh
