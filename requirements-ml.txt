@@ -1,0 +1,5 @@
+# Offline model training and report figures (tools/fall_model.py, tools/model_figures.py).
+# Use Python 3.11-3.14: scikit-learn has no wheels for newer versions yet.
+numpy
+scikit-learn
+matplotlib
