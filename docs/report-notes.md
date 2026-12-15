@@ -23,7 +23,7 @@ Numbers come from our own recordings (LSM6DSOX, from 14 Dec 2026) and the cited 
 ## 3. Sensor choice
 - **Choice:** Adafruit **LSM6DSOX + LIS3MDL** (STEMMA QT).
 - Alternatives: LSM6DS3 (used first, **burned out**; its recordings excluded), MPU6050 (supported as backup), BNO085 (HUNCH report: drift-free orientation but ~30 mA and ~half that project's budget — not needed because falls need **tilt from gravity**, not heading).
-- Ranges ±8 g / ±2000 °/s; **no axis clipping** in 15,884 samples.
+- Ranges ±8 g / ±2000 °/s; **no axis clipping** in 57,392 LSM6DSOX samples.
 - ~104 Hz: hypoglycaemic tremor 4–14 Hz → ≥ 28 Hz by Nyquist; impacts last ~10–50 ms → several samples per impact. SisFall paper: a 5 Hz low-pass kept enough information for falls.
 - Firmware auto-detects LSM6DS3/LSM6DS3TR-C/LSM6DSOX/MPU6050/6500/9250.
 
@@ -99,7 +99,7 @@ Numbers come from our own recordings (LSM6DSOX, from 14 Dec 2026) and the cited 
 - Camera idea dropped; if used, only "person down: yes/no" would leave the device.
 
 ## 11. Limitations and future work
-- Limitations: one participant; practice falls onto a mattress (SisFall: thresholds tuned on young people lost 10–17 points of sensitivity on elderly); few falls with realistic stillness; slow collapses without impact and falls followed by movement can be missed; device drops can look like falls.
+- Limitations: one participant; practice falls onto a mattress (SisFall: thresholds tuned on young people lost 10–30 points of sensitivity on elderly); few falls with realistic stillness; slow collapses without impact and falls followed by movement can be missed; device drops can look like falls.
 - Future work: thigh IMU (posture); wrist unit with tremor (4–14 Hz in 3 s windows), heart rate (MAX30102), GSR and skin temperature as a "watch closely" level; let the AI verdict trigger the alarm after more testing; "Are you OK?" vibration + cancel button, then a phone alert (e.g. self-hosted ntfy) after ~15 s; XIAO-based pin; testing with more people under ethics approval.
 
 ## Figures (`docs/figures/`)
