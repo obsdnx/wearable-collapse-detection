@@ -1,12 +1,15 @@
+import http.client
+from http.server import ThreadingHTTPServer
 import json
+from pathlib import Path
 import socket
 import tempfile
 import threading
 import time
 import unittest
-from pathlib import Path
 
-from tools.collect import Collector
+from tools.collect import Collector, TcpLink, make_handler
+from tools.record_imu import stream_token
 
 ROW = '{t},0.0000,0.0000,1.0000,0.00,0.00,0.00,1.000,0.00,{state},{fall},0,0,4098,0,0,0,{eid},{last},0,0'
 
@@ -89,6 +92,52 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(meta['samples'], 10)
         self.assertGreaterEqual(meta['reconnects'], 1)
         self.assertEqual(meta['gaps_over_100ms'], 1)
+
+
+class SecurityTests(unittest.TestCase):
+    def test_stream_token_read_from_secrets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'secrets.h'
+            path.write_text('#define WIFI_SSID "x"\n#define STREAM_TOKEN "abc123"\n')
+            self.assertEqual(stream_token(path), 'abc123')
+            self.assertEqual(stream_token(Path(tmp) / 'missing.h'), '')
+
+    def test_link_sends_token_first(self):
+        server = socket.socket()
+        server.bind(('127.0.0.1', 0))
+        server.listen()
+        client = socket.create_connection(server.getsockname())
+        conn, _ = server.accept()
+        TcpLink(client, 'tok')
+        self.assertEqual(conn.recv(16), b'tok\n')
+        for sk in (client, conn, server):
+            sk.close()
+
+    def test_page_key_cookie_and_headers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            httpd = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(Collector('127.0.0.1', 1, tmp), 'secret'))
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            port = httpd.server_address[1]
+
+            def get(path, cookie=None):
+                c = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+                c.request('GET', path, headers={'Cookie': cookie} if cookie else {})
+                r = c.getresponse()
+                r.read()
+                return r
+
+            self.assertEqual(get('/status').status, 403)
+            self.assertEqual(get('/status', 'k=wrong').status, 403)
+            first = get('/?k=secret')
+            self.assertEqual((first.status, first.getheader('Location')), (303, '/'))
+            self.assertIn('HttpOnly', first.getheader('Set-Cookie'))
+            ok = get('/status', 'k=secret')
+            self.assertEqual(ok.status, 200)
+            self.assertEqual(ok.getheader('X-Frame-Options'), 'DENY')
+            self.assertIn("frame-ancestors 'none'", ok.getheader('Content-Security-Policy'))
+            self.assertNotIn('Python', ok.getheader('Server'))
+            httpd.shutdown()
+            httpd.server_close()
 
 
 if __name__ == '__main__':
