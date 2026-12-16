@@ -14,10 +14,11 @@ not replace CGM alarms or medical advice.
 
 | | Result |
 | --- | --- |
-| Fall classifier on SisFall (38 people, tested on unseen people) | 99.2% falls caught, 99.3% daily activities ignored |
+| Deployed decision tree on SisFall (38 people, tested on unseen people) | 99.2% falls caught, 99.1% daily activities ignored (random forest: 99.2% / 99.3%) |
 | On our own LSM6DSOX recordings (18 falls, 13 normal recordings) | Rules 2/18 falls, AI tree 11/18 (2 false alarms), random forest 10/18 (1) |
 | AI on the ESP32 | Same verdicts as Python (12/12), 0.56 ms per decision, boot self-test |
 | False alarms from walking, hard sitting, lying down | 0 (rules) |
+| Alarm | Full-screen "Are you OK?", Mac alarm sound and Telegram escalation to loved ones |
 | Security assessment | Stream eavesdropping and blocking fixed; residual risks documented |
 
 Details: [report notes](docs/report-notes.md), [security assessment](docs/security.md),
@@ -29,8 +30,9 @@ Details: [report notes](docs/report-notes.md), [security assessment](docs/securi
    `fall_detection/` with Arduino IDE.
 2. Check the board LED blinks once per second (sensor and Wi-Fi OK).
 3. On the Mac: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`, then
-   `.venv/bin/python tools/collect.py` and record labelled motions.
-4. Analyse with `tools/replay.py`, `tools/data_table.py` and the fall model (below).
+   `.venv/bin/python tools/collect.py` to watch detections live and record labelled motions.
+4. Optional: set up Telegram alerts (`tools/alerts.py setup`, below).
+5. Analyse with `tools/replay.py`, `tools/data_table.py` and the fall model (below).
 
 ## Architecture
 
@@ -41,24 +43,28 @@ flowchart LR
     NET --> PAGE[Mac: tools/collect.py recording page]
     ESP -.->|USB serial, optional| PAGE
     PAGE --> REC[recordings/: CSV + session.json]
+    PAGE --> ALARM[Are you OK? alarm]
+    ALARM -.->|no answer| TG[Telegram: wearer, then loved ones]
     REC --> TOOLS[replay, data table, fall model, figures]
 ```
 
-Detection runs on the ESP32; the network only carries data to the recorder. No cloud
-service is used and recordings stay on the Mac (`recordings/` is ignored by Git).
+Detection runs on the ESP32; the network only carries data to the recorder. Recordings
+stay on the Mac (`recordings/` is ignored by Git). The only cloud service is the optional
+Telegram alert, which carries no sensor data.
 
 ## Repository
 
 | Path | Contents |
 | --- | --- |
 | `fall_detection/` | Arduino firmware: sensor driver, detector, Wi-Fi stream, status LED |
-| `tools/collect.py` | Recording page: label a motion, press Record, live graph and device messages |
+| `tools/collect.py` | Recording page: live detections, alarm, labelling, live graph, device messages |
+| `tools/alerts.py` | "Are you OK?" check and Telegram escalation; one-time setup helper |
 | `tools/record_imu.py` | Command-line recorder (USB or Wi-Fi); shared CSV parsing |
 | `tools/replay.py`, `replay_detector.cpp` | Replays recordings through the firmware detector; HTML report |
 | `tools/data_table.py` | One-page PDF table of all recordings |
 | `tools/fall_model.py`, `model_figures.py` | SisFall-trained classifier and report figures |
 | `tools/export_tree.py`, `check_ai_port.py`, `ai_replay.cpp` | Export the tree to C; check the on-device AI matches Python |
-| `tests/` | C++ detector and AI scenarios, recorder and security tests |
+| `tests/` | C++ detector and AI scenarios; recorder, security and alert tests |
 | `.github/workflows/ci.yml` | Runs all tests and builds the firmware for both boards on every push |
 | `i2c_scanner/` | Standalone sketch that lists I2C devices (wiring check) |
 | `hardware/enclosure/` | Printable cases (see its README) |
@@ -160,6 +166,19 @@ detector state, fall flag, event telemetry, `gap_ms`), `serial.log` (raw stream)
 `tools/record_imu.py --port <usb port>` or `--host <ESP32 IP>` records from the command
 line instead.
 
+## Testing detection live
+
+The top of the recording page shows the live result without recording anything: green
+*No fall detected*, yellow *Checking* while an impact is being judged, and a red
+**FALL DETECTED** banner for 30 s naming which detector fired (rules and/or AI), with a
+list of recent detections. The page runs the firmware's AI code on the live stream, so
+AI verdicts appear about 6 s after an impact.
+
+For a fair test the sensor must move with the trunk: strap the board flat and tight to
+the lower back or hip, fix the cable and power bank, fall properly onto a mattress and lie
+completely still for 10 s. Wait 40 s between falls (30 s cooldown). A loose sensor barely
+tilts, and soft landings below 1.8 g are not judged.
+
 ## Alarm and Telegram alert
 
 When the rules or the AI detect a fall, the recording page shows a full-screen **ARE YOU
@@ -204,7 +223,7 @@ The repository above is an unofficial mirror of SisFall (Sucerquia et al., *Sens
 ```sh
 c++ -std=c++17 -Wall -Wextra -Werror tests/fall_detector_test.cpp -o /tmp/fall_detector_test && /tmp/fall_detector_test
 c++ -std=c++17 -Wall -Wextra -Werror tests/ai_detector_test.cpp -o /tmp/ai_detector_test && /tmp/ai_detector_test
-.venv/bin/python -m unittest tests.test_record_imu tests.test_collect
+.venv/bin/python -m unittest tests.test_record_imu tests.test_collect tests.test_alerts
 arduino-cli compile --fqbn esp32:esp32:esp32 fall_detection
 ```
 
@@ -214,7 +233,12 @@ for the ESP32 dev board and the XIAO ESP32C3 on every push.
 ## Limitations
 
 - Practice falls onto a mattress differ from real falls; results come from one person.
-- Slow collapses without an impact, and falls followed by movement, can be missed.
-- A dropped device that then lies still looks like a fall.
+- Slow collapses without an impact (below 1.8 g), and falls followed by movement, can be missed.
+- A dropped device, or lying down quickly on purpose, can look like a fall; the "Are you
+  OK?" check exists to cancel these.
+- Detection relies on the sensor turning with the trunk; a loose or pocketed sensor fails.
+- The firmware's `# AI` line can be dropped over Wi-Fi (the page compensates); the device
+  needs a USB upload for firmware fixes.
+- Telegram alerts depend on a cloud service and internet access.
 - The Wi-Fi stream is authenticated but not encrypted; the Wi-Fi password can be read from
   the flash with physical access. See `docs/security.md` for the assessment and fixes.
