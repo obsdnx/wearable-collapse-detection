@@ -6,6 +6,9 @@
 
 * SisFall, unseen people: deployed tree 99.2% of falls caught, 99.1% of daily activities
   ignored (random forest 99.2% / 99.3%; elderly activities ignored 99.5%).
+* End to end per recording on SisFall: deployed tree 98.8% of falls, 1.0% of activities
+  alarmed; fainting falls 98.3%; fusing both sensors cut false alarms by a third compared
+  with the accelerometer alone ([details](6-Machine-learning-pipeline.md)).
 * Own LSM6DSOX recordings (18 fall events, 13 normal recordings): tree 11/18 with 2 false
   alarms; rules 2/18 with none.
 * On the ESP32: identical verdicts to Python (12/12), 0.56 ms per decision, sampling
