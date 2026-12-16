@@ -1,17 +1,25 @@
-// MAX30102 pulse sensor on a XIAO ESP32C3: streams raw red and infrared light over USB
-// at 50 Hz; tools/heart_rate_page.py computes the heart rate and records labelled sessions.
+// MAX30102 pulse sensor on a XIAO ESP32C3: streams raw red and infrared light at 50 Hz
+// over USB and Wi-Fi (TCP port 8766, token as for the fall detector);
+// tools/heart_rate_page.py computes the heart rate and records labelled sessions.
 // Wiring (XIAO): VIN -> 3V3, GND -> GND, SDA -> D10, SCL -> D9 (ESP32 dev board: SDA 18, SCL 5).
-// No library needed: the few registers used are written directly.
+// No sensor library needed: the few registers used are written directly.
 #include <Wire.h>
+#include "config.h"
+#include "wifi_stream.h"
 
-#if defined(ARDUINO_XIAO_ESP32C3)
-#define PIN_SDA 10  // D10
-#define PIN_SCL 9   // D9 (also the BOOT pin: fine, I2C idles high)
-#else
-#define PIN_SDA 18
-#define PIN_SCL 5
-#endif
-#define SERIAL_BAUD 115200
+const char* CSV_HEADER = "t_ms,red,ir";
+WifiStream wifiStream;
+
+// Everything printed goes to USB and, when a recorder is connected, to Wi-Fi.
+void report(const char* fmt, ...) {
+    char line[200];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(line, sizeof(line), fmt, args);
+    va_end(args);
+    Serial.println(line);
+    wifiStream.publish(line, millis());
+}
 
 constexpr uint8_t MAX_ADDR = 0x57;
 constexpr uint8_t REG_FIFO_WR = 0x04, REG_OVF = 0x05, REG_FIFO_RD = 0x06, REG_FIFO_DATA = 0x07;
@@ -53,16 +61,16 @@ bool readRegs(uint8_t reg, uint8_t* out, size_t n) {
 }
 
 void scanBus() {
-    Serial.print("# I2C devices:");
+    char list[120] = "# I2C devices:";
     int found = 0;
     for (uint8_t a = 1; a < 127; ++a) {
         Wire.beginTransmission(a);
         if (Wire.endTransmission() == 0) {
-            Serial.printf(" 0x%02X", a);
+            snprintf(list + strlen(list), sizeof(list) - strlen(list), " 0x%02X", a);
             ++found;
         }
     }
-    Serial.println(found ? "" : " none (check wiring)");
+    report("%s%s", list, found ? "" : " none (check wiring)");
 }
 
 bool startSensor() {
@@ -74,11 +82,11 @@ bool startSensor() {
     // Identify by writing a setting and reading it back (the part-id read is unreliable here).
     uint8_t check = 0;
     if (!writeReg(REG_LED_IR, 0x5A) || !readRegs(REG_LED_IR, &check, 1) || check != 0x5A) {
-        Serial.printf("# MAX30102 not found at 0x57 (part id 0x%02X); SDA %d, SCL %d. Retrying.\n", id, PIN_SDA, PIN_SCL);
+        report("# MAX30102 not found at 0x57 (part id 0x%02X); SDA %d, SCL %d. Retrying.", id, PIN_SDA, PIN_SCL);
         scanBus();
         return false;
     }
-    if (!idOk) Serial.printf("# Part id read as 0x%02X (expected 0x15); register test passed\n", id);
+    if (!idOk) report("# Part id read as 0x%02X (expected 0x15); register test passed", id);
     // 4-sample averaging, FIFO rollover: 200 Hz / 4 = 50 Hz output.
     writeReg(REG_FIFO_CONFIG, (0b010 << 5) | 0x10);
     // ADC range 4096 nA, 200 samples/s, 411 us pulse (18-bit).
@@ -89,8 +97,8 @@ bool startSensor() {
     writeReg(REG_OVF, 0);
     writeReg(REG_FIFO_RD, 0);
     writeReg(REG_MODE, 0x03);  // SpO2 mode: red + infrared
-    Serial.printf("# MAX30102 ready at 0x57 on SDA %d, SCL %d; 50 Hz red + IR\n", PIN_SDA, PIN_SCL);
-    Serial.println("t_ms,red,ir");
+    report("# MAX30102 ready at 0x57 on SDA %d, SCL %d; 50 Hz red + IR", PIN_SDA, PIN_SCL);
+    report("%s", CSV_HEADER);
     return true;
 }
 
@@ -100,21 +108,23 @@ void setup() {
     Wire.begin(PIN_SDA, PIN_SCL);
     Wire.setClock(100000);
     Wire.setTimeOut(20);
+    wifiStream.begin(CSV_HEADER);
     ready = startSensor();
 }
 
 void loop() {
     uint32_t now = millis();
+    wifiStream.update(now);
     if (!ready) {
         if (now - lastAttemptAt >= 2000) ready = startSensor();
         return;
     }
-    if (now - lastStatusAt >= 10000) {
+    if (now - lastStatusAt >= STATUS_REPORT_MS) {
         lastStatusAt = now;
-        Serial.printf("# status: up %lu s, %lu samples, %lu FIFO overflows, %lu I2C retries, %lu sensor resets\n",
+        report("# status: up %lu s, %lu samples, %lu FIFO overflows, %lu I2C retries, %lu sensor resets, Wi-Fi %s",
                       static_cast<unsigned long>(now / 1000), static_cast<unsigned long>(samples),
                       static_cast<unsigned long>(overflows), static_cast<unsigned long>(readFailures),
-                      static_cast<unsigned long>(resets));
+                      static_cast<unsigned long>(resets), wifiStream.connected() ? "connected" : "not connected");
     }
     // A power dip resets the sensor to its defaults (mode 0): detect it and start again.
     if (now - lastModeCheckAt >= 500) {
@@ -122,7 +132,7 @@ void loop() {
         uint8_t mode = 0;
         if (readRegs(REG_MODE, &mode, 1) && mode != 0x03) {
             ++resets;
-            Serial.printf("# Sensor reset itself (%lu so far): power dip; check VIN/GND solder joints\n",
+            report("# Sensor reset itself (%lu so far): power dip; check VIN/GND solder joints",
                           static_cast<unsigned long>(resets));
             ready = startSensor();
             return;
@@ -130,21 +140,30 @@ void loop() {
     }
     uint8_t ptr[3];  // write pointer, overflow counter, read pointer
     if (!readRegs(REG_FIFO_WR, ptr, 3)) {
-        Serial.println("# MAX30102 read failed; reconnecting");
+        report("# MAX30102 read failed; reconnecting");
         ready = false;
         return;
     }
     overflows += ptr[1];
     int n = (ptr[0] - ptr[2]) & 0x1F;
-    // Device time of the newest sample; older ones are 20 ms apart.
+    // Device time of the newest sample; older ones are 20 ms apart. One Wi-Fi frame per batch.
+    char batch[640];
+    size_t used = 0;
     for (int k = 0; k < n; ++k) {
         uint8_t b[6];
-        if (!readRegs(REG_FIFO_DATA, b, 6)) return;
+        if (!readRegs(REG_FIFO_DATA, b, 6)) break;
         uint32_t red = ((uint32_t(b[0]) << 16) | (uint32_t(b[1]) << 8) | b[2]) & 0x3FFFF;
         uint32_t ir = ((uint32_t(b[3]) << 16) | (uint32_t(b[4]) << 8) | b[5]) & 0x3FFFF;
-        Serial.printf("%lu,%lu,%lu\n", static_cast<unsigned long>(now - (n - 1 - k) * 20),
-                      static_cast<unsigned long>(red), static_cast<unsigned long>(ir));
+        int len = snprintf(batch + used, sizeof(batch) - used, "%s%lu,%lu,%lu", used ? "\n" : "",
+                           static_cast<unsigned long>(now - (n - 1 - k) * 20),
+                           static_cast<unsigned long>(red), static_cast<unsigned long>(ir));
+        if (len < 0 || used + len >= sizeof(batch)) break;
+        used += len;
         ++samples;
+    }
+    if (used) {
+        Serial.println(batch);
+        wifiStream.publish(batch, now);
     }
     delay(5);
 }
