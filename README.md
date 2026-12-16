@@ -46,7 +46,16 @@ flowchart LR
     PAGE --> ALARM[Are you OK? alarm]
     ALARM -.->|no answer| TG[Telegram: wearer, then loved ones]
     REC --> TOOLS[replay, data table, fall model, figures]
+    PPG[MAX30102 pulse sensor] -.->|I2C, 50 Hz| XIAO[XIAO ESP32C3]
+    XIAO -.->|Wi-Fi TCP :8766 or USB| HRP[Mac: tools/heart_rate_page.py]
+    SIS[SisFall: training] --> TOOLS
+    D1[D1NAMO: glucose + heart rate] --> TOOLS
 ```
+
+Dashed: the heart-rate node is built, but its sensor wiring is not yet validated (the
+module resets itself when it starts sampling; see `heart_rate/`). Figure:
+[docs/figures/0_architecture.png](docs/figures/0_architecture.png), drawn by
+`tools/architecture_figure.py`.
 
 Detection runs on the ESP32; the network only carries data to the recorder. Recordings
 stay on the Mac (`recordings/` is ignored by Git). The only cloud service is the optional
@@ -64,6 +73,8 @@ Telegram alert, which carries no sensor data.
 | `tools/data_table.py` | One-page PDF table of all recordings |
 | `tools/fall_model.py`, `model_figures.py` | SisFall-trained classifier and report figures |
 | `tools/fusion_analysis.py` | Accelerometer vs gyroscope vs fused; fainting falls; end-to-end scores |
+| `heart_rate/`, `tools/heart_rate_page.py` | XIAO + MAX30102 pulse sketch (USB and Wi-Fi) and live heart-rate page |
+| `tools/architecture_figure.py` | Draws the architecture figure |
 | `tools/glucose_fusion.py` | Glucose, heart rate and movement on the open D1NAMO dataset |
 | `tools/export_tree.py`, `check_ai_port.py`, `ai_replay.cpp` | Export the tree to C; check the on-device AI matches Python |
 | `tests/` | C++ detector and AI scenarios; recorder, security and alert tests |
