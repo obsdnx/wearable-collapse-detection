@@ -1,6 +1,7 @@
-// I2C scanner for the two-IMU wearable. Uploading this replaces the fall detector;
-// re-upload fall_detection.ino afterwards.
-// Expected: 0x6A (IMU 2, SDO/SA0 to GND) and 0x6B (IMU 1).
+// I2C scanner: lists every device on SDA 18 / SCL 5 to check wiring. Uploading this
+// replaces the fall detector; re-upload fall_detection.ino afterwards.
+// Expected: 0x6A (LSM6DSOX) or 0x6B (LSM6DS3); 0x68 for an MPU6050; 0x1C is the
+// LSM6DSOX board's LIS3MDL magnetometer.
 // Serial Monitor: 115200 baud.
 
 #include <Wire.h>
