@@ -64,3 +64,21 @@ its candidates was called a fall). SisFall mirror: 1,798 fall and 2,707 activity
 Fusion cuts false alarms by a third compared with the accelerometer alone. With the random
 forest, the accelerometer alone matches the fused set (98.8%), so fusion matters most for
 the small on-device tree. Stage A missed 4 fall recordings (peak below 1.8 g); 3 were fainting.
+
+## Second data source: glucose, heart rate and movement (`tools/glucose_fusion.py`)
+
+Open D1NAMO dataset (Dubosson et al., 2018; [Zenodo](https://zenodo.org/records/5651217),
+CC BY-SA 4.0): 9 people with type 1 diabetes, chest strap (1 Hz heart rate, activity,
+posture) plus CGM (glucose every 5 min), about four days each. Download instructions are in
+the script's docstring (two files, about 1.3 GB).
+
+| Result | Value |
+| --- | --- |
+| Wearable data | 451 h (18.8 days), 8,055 CGM readings |
+| Readings taken while the strap was worn | 3,957 (331 low, < 3.9 mmol/L) |
+| ... with a trustworthy heart rate (confidence ≥ 80%) | 1,764 |
+| Resting heart rate, low minus normal glucose (3 people with ≥ 5 low readings) | −1, +4, −1 bpm |
+| Lying and still, low vs normal glucose | 12% vs 12% |
+
+Heart rate and posture do not flag low glucose on their own; the CGM reading is what gives
+a detected collapse its meaning. Figure: [5_d1namo_glucose_hr.png](../figures/5_d1namo_glucose_hr.png).

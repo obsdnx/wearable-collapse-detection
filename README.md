@@ -63,6 +63,8 @@ Telegram alert, which carries no sensor data.
 | `tools/replay.py`, `replay_detector.cpp` | Replays recordings through the firmware detector; HTML report |
 | `tools/data_table.py` | One-page PDF table of all recordings |
 | `tools/fall_model.py`, `model_figures.py` | SisFall-trained classifier and report figures |
+| `tools/fusion_analysis.py` | Accelerometer vs gyroscope vs fused; fainting falls; end-to-end scores |
+| `tools/glucose_fusion.py` | Glucose, heart rate and movement on the open D1NAMO dataset |
 | `tools/export_tree.py`, `check_ai_port.py`, `ai_replay.cpp` | Export the tree to C; check the on-device AI matches Python |
 | `tests/` | C++ detector and AI scenarios; recorder, security and alert tests |
 | `.github/workflows/ci.yml` | Runs all tests and builds the firmware for both boards on every push |
@@ -213,6 +215,8 @@ python3.11 -m venv .context/ml-venv
 .context/ml-venv/bin/pip install -r requirements-ml.txt
 .context/ml-venv/bin/python tools/fall_model.py
 .context/ml-venv/bin/python tools/model_figures.py   # writes docs/figures/
+.context/ml-venv/bin/python tools/fusion_analysis.py # sensor fusion and fainting falls
+.context/ml-venv/bin/python tools/glucose_fusion.py  # D1NAMO glucose + heart rate (download: see script)
 ```
 
 The repository above is an unofficial mirror of SisFall (Sucerquia et al., *Sensors*
