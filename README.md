@@ -62,7 +62,7 @@ service is used and recordings stay on the Mac (`recordings/` is ignored by Git)
 | `.github/workflows/ci.yml` | Runs all tests and builds the firmware for both boards on every push |
 | `i2c_scanner/` | Standalone sketch that lists I2C devices (wiring check) |
 | `hardware/enclosure/` | Printable cases (see its README) |
-| `docs/` | Plan, report notes, security assessment, generated figures |
+| `docs/` | Report notes, security assessment, generated figures |
 
 ## Hardware
 
