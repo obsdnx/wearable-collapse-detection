@@ -60,7 +60,7 @@ service is used and recordings stay on the Mac (`recordings/` is ignored by Git)
 | `tools/export_tree.py`, `check_ai_port.py`, `ai_replay.cpp` | Export the tree to C; check the on-device AI matches Python |
 | `tests/` | C++ detector and AI scenarios, recorder and security tests |
 | `.github/workflows/ci.yml` | Runs all tests and builds the firmware for both boards on every push |
-| `heart_rate_test/`, `i2c_scanner/` | Standalone test sketches |
+| `i2c_scanner/` | Standalone sketch that lists I2C devices (wiring check) |
 | `hardware/enclosure/` | Printable cases (see its README) |
 | `docs/` | Plan, report notes, security assessment, generated figures |
 
@@ -75,8 +75,7 @@ service is used and recordings stay on the Mac (`recordings/` is ignored by Git)
 
 The firmware picks the pins from the board selected in Arduino IDE and finds the IMU
 automatically: LSM6DS3, LSM6DS3TR-C or LSM6DSOX at 0x6A/0x6B, or MPU6050/6500/9250 at
-0x68/0x69. All are configured for ±8 g and ±2000 °/s at about 100 Hz. The MAX30102
-heart-rate sensor shares the same bus (0x57) but is only used by `heart_rate_test/`.
+0x68/0x69. All are configured for ±8 g and ±2000 °/s at about 100 Hz.
 
 Wire with the board unplugged and power sensors from 3V3 only. A sensor that gets warm
 is shorted or reverse-powered: unplug it immediately.
