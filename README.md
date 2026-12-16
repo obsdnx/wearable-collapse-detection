@@ -21,8 +21,8 @@ not replace CGM alarms or medical advice.
 | Alarm | Full-screen "Are you OK?", Mac alarm sound and Telegram escalation to loved ones |
 | Security assessment | Stream eavesdropping and blocking fixed; residual risks documented |
 
-Details: [report notes](docs/report-notes.md), [security assessment](docs/security.md),
-[figures](docs/figures/).
+Details: [wiki](docs/wiki/Home.md), [report notes](docs/report-notes.md),
+[security assessment](docs/security.md), [figures](docs/figures/).
 
 ## Quick start
 
