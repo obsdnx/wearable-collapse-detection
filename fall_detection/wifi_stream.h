@@ -10,6 +10,9 @@
 #define WIFI_SSID ""
 #define WIFI_PASSWORD ""
 #endif
+#ifndef WIFI_HOSTNAME
+#define WIFI_HOSTNAME "esp32-fall-sensor"
+#endif
 #ifndef STREAM_TOKEN
 #define STREAM_TOKEN ""  // empty: no recorder authentication (old behaviour)
 #endif
@@ -29,7 +32,7 @@ inline const char* describeWifiFailure(uint8_t reason) {
 
 // One recorder at a time. With STREAM_TOKEN set, a client must send "<token>\n" within
 // WIFI_AUTH_TIMEOUT_MS before any data is sent; an unauthenticated client is replaced by
-// the next connection, so it cannot occupy the slot. One bounded pending frame: socket
+// the next connection, so it cannot occupy the slot. One bounded pending buffer: socket
 // writes never wait for a slow recorder, and sampling/detection continue locally.
 class WifiStream {
 public:
@@ -41,7 +44,7 @@ public:
         }
         enabled = true;
         WiFi.persistent(false);
-        WiFi.setHostname("esp32-fall-sensor");
+        WiFi.setHostname(WIFI_HOSTNAME);
         WiFi.mode(WIFI_STA);
         WiFi.setAutoReconnect(true);
         WiFi.setSleep(WIFI_MODEM_SLEEP != 0);
@@ -111,30 +114,34 @@ public:
         int sent = ::send(client.fd(), pending + offset, length - offset, MSG_DONTWAIT);
         if (sent > 0) {
             offset += static_cast<size_t>(sent);
+            queuedAt = now;  // progress: the stall timer counts from the last successful send
             if (offset == length) length = offset = 0;
         } else if (sent == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
             closeClient();
         }
     }
 
+    // Appends to the pending buffer, so a status or AI line queued in the same loop as a
+    // sample is no longer lost. Drops (and later reports) lines only when the buffer is full.
     void publish(const char* line, uint32_t now) {
         if (client.fd() < 0 || !authed) return;
-        if (length != 0) {
-            ++dropped;
-            return;
+        if (offset != 0) {  // move the unsent part to the front to make room
+            memmove(pending, pending + offset, length - offset);
+            length -= offset;
+            offset = 0;
         }
+        size_t room = sizeof(pending) - length;
         int count = dropped
-            ? snprintf(pending, sizeof(pending), "# Wi-Fi dropped %lu frames while busy\n%s\n",
+            ? snprintf(pending + length, room, "# Wi-Fi dropped %lu frames while busy\n%s\n",
                        static_cast<unsigned long>(dropped), line)
-            : snprintf(pending, sizeof(pending), "%s\n", line);
-        if (count < 0 || static_cast<size_t>(count) >= sizeof(pending)) {
+            : snprintf(pending + length, room, "%s\n", line);
+        if (count < 0 || static_cast<size_t>(count) >= room) {
             ++dropped;
             return;
         }
-        length = static_cast<size_t>(count);
-        offset = 0;
+        if (length == 0) queuedAt = now;
+        length += static_cast<size_t>(count);
         dropped = 0;
-        queuedAt = now;
     }
 
 private:
@@ -167,7 +174,7 @@ private:
     NetworkServer server{WIFI_STREAM_PORT};
     NetworkClient client;
     const char* header = "";
-    char pending[512]{};
+    char pending[1536]{};  // a few samples plus status/AI lines
     size_t length = 0, offset = 0;
     uint32_t queuedAt = 0, lastRetryAt = 0, dropped = 0;
     bool enabled = false, listening = false;
