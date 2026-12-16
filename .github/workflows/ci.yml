@@ -21,7 +21,7 @@ jobs:
       - name: Recorder tests (Python)
         run: |
           python -m pip install -r requirements.txt
-          python -m unittest tests.test_record_imu tests.test_collect tests.test_alerts
+          python -m unittest tests.test_record_imu tests.test_collect tests.test_alerts tests.test_heart_rate
 
   firmware:
     runs-on: ubuntu-latest
@@ -37,3 +37,5 @@ jobs:
           arduino-cli core install esp32:esp32 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
       - name: Compile firmware (USB-only build, no secrets.h)
         run: arduino-cli compile --fqbn ${{ matrix.fqbn }} fall_detection
+      - name: Compile heart-rate sketch
+        run: arduino-cli compile --fqbn ${{ matrix.fqbn }} heart_rate
