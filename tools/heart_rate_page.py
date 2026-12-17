@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Heart-rate page: live pulse waveform, heart rate and labelled recordings.
 
-Reads the XIAO running heart_rate/heart_rate.ino over USB (red + infrared light at 50 Hz),
-computes the heart rate on the Mac and serves a page on this computer only.
+Reads heart_rate/heart_rate.ino over USB or Wi-Fi (TCP port 8766).
+USB is preferred when plugged in; falls back to Wi-Fi automatically.
 
   .venv/bin/python tools/heart_rate_page.py          # opens http://127.0.0.1:8770
 
@@ -15,6 +15,7 @@ import glob
 import json
 import math
 import re
+import socket
 import statistics
 import threading
 import time
@@ -25,10 +26,56 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 FS = 50.0  # samples per second from the sensor
-FINGER_IR_MIN = 50000  # infrared level with a fingertip on the sensor
+FINGER_IR_MIN = 22000  # infrared level with a fingertip on the sensor (low LED current 0x08)
 BPM_MIN, BPM_MAX = 40, 210
 REFRACTORY_S = 60 / BPM_MAX
 ROOT = Path(__file__).resolve().parents[1]
+HEART_TCP_PORT = 8766
+USB_GLOB = '/dev/cu.usbserial-*'
+
+
+def _stream_token() -> str:
+    """Read STREAM_TOKEN from heart_rate/secrets.h, or fall back to fall_detection/secrets.h."""
+    for p in [
+        ROOT / 'heart_rate' / 'secrets.h',
+        ROOT / 'fall_detection' / 'secrets.h',
+    ]:
+        if p.exists():
+            m = re.search(r'STREAM_TOKEN\s+"([^"]+)"', p.read_text())
+            if m:
+                return m.group(1)
+    return ''
+
+
+def _find_heart_esp32() -> str | None:
+    """Scan local subnet for the heart-rate ESP32 TCP stream."""
+    import ipaddress
+
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(('8.8.8.8', 80))
+        local_ip = s.getsockname()[0]
+        s.close()
+    except Exception:
+        return None
+    net = ipaddress.IPv4Network(local_ip + '/24', strict=False)
+    found = []
+    lock = threading.Lock()
+
+    def probe(ip):
+        try:
+            with socket.create_connection((str(ip), HEART_TCP_PORT), timeout=0.3):
+                with lock:
+                    found.append(str(ip))
+        except Exception:
+            pass
+
+    threads = [threading.Thread(target=probe, args=(ip,), daemon=True) for ip in net.hosts()]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=1)
+    return found[0] if found else None
 
 
 def utc_now():
@@ -144,8 +191,9 @@ class HeartRate:
 
 
 class Station:
-    def __init__(self, port, out_dir):
+    def __init__(self, port, out_dir, wifi_only=False):
         self.port = port
+        self.wifi_only = wifi_only
         self.out_dir = out_dir
         self.lock = threading.Lock()
         self.hr = HeartRate()
@@ -238,31 +286,90 @@ class Station:
                     s['bpms'].append(bpm)
 
     def reader(self):
+        self._wifi_host = None
+        while True:
+            port = (
+                None
+                if self.wifi_only
+                else (self.port or next(iter(sorted(glob.glob(USB_GLOB))), None))
+            )
+            import os
+
+            if port and os.path.exists(port):
+                self._reader_usb(port)
+            else:
+                self._reader_wifi()
+
+    def _reader_usb(self, port: str):
         import serial
 
-        while True:
-            port = self.port or next(iter(sorted(glob.glob('/dev/cu.usbmodem*'))), None)
-            if not port:
+        try:
+            with serial.Serial(port, 115200, timeout=1) as ser:
+                with self.lock:
+                    self.connected = True
+                    self.messages.append(f'Connected to {port}')
+                buf = b''
+                while True:
+                    buf += ser.read(4096)
+                    *lines, buf = buf.split(b'\n')
+                    for raw in lines:
+                        self.handle_line(raw.decode(errors='replace'))
+        except (OSError, ValueError) as exc:
+            with self.lock:
+                self.connected = False
+                self.messages.append(f'USB disconnected ({exc.__class__.__name__}); retrying')
+            time.sleep(1)
+
+    def _reader_wifi(self):
+        host = self._wifi_host
+        if not host:
+            with self.lock:
+                self.messages.append('No USB port found; scanning for ESP32 on Wi-Fi…')
+            host = _find_heart_esp32()
+            if not host:
                 with self.lock:
                     self.connected = False
-                time.sleep(1)
-                continue
-            try:
-                with serial.Serial(port, 115200, timeout=1) as ser:
-                    with self.lock:
-                        self.connected = True
-                        self.messages.append(f'Connected to {port}')
-                    buf = b''
-                    while True:
-                        buf += ser.read(4096)
-                        *lines, buf = buf.split(b'\n')
-                        for raw in lines:
-                            self.handle_line(raw.decode(errors='replace'))
-            except (OSError, ValueError) as exc:
-                with self.lock:
-                    self.connected = False
-                    self.messages.append(f'USB disconnected ({exc.__class__.__name__}); retrying')
-                time.sleep(1)
+                    self.messages.append('ESP32 not found on Wi-Fi; retrying in 5 s')
+                time.sleep(5)
+                return
+        token = _stream_token()
+        sock = None
+        try:
+            sock = socket.create_connection((host, HEART_TCP_PORT), timeout=5)
+            time.sleep(0.1)
+            if token:
+                sock.sendall(token.encode() + b'\n')
+            sock.settimeout(1)
+            self._wifi_host = host
+            with self.lock:
+                self.connected = True
+                self.messages.append(f'Connected via Wi-Fi ({host}:{HEART_TCP_PORT})')
+            buf = b''
+            while True:
+                if not self.wifi_only and glob.glob(USB_GLOB):  # USB plugged in — switch back
+                    break
+                try:
+                    chunk = sock.recv(4096)
+                except TimeoutError:
+                    continue
+                if not chunk:
+                    raise OSError('ESP32 closed the stream')
+                buf += chunk
+                *lines, buf = buf.split(b'\n')
+                for raw in lines:
+                    self.handle_line(raw.decode(errors='replace'))
+        except Exception as exc:
+            self._wifi_host = None
+            with self.lock:
+                self.connected = False
+                self.messages.append(f'Wi-Fi disconnected ({exc.__class__.__name__}); retrying')
+            time.sleep(1)
+        finally:
+            if sock:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
 
     def status(self):
         with self.lock:
@@ -323,7 +430,7 @@ pre{white-space:pre-wrap;font-size:13px;margin:0;color:#445}
 table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:4px 6px;border-bottom:1px solid #eee}
 .help{color:#556;font-size:14px}
 </style></head><body><main>
-<h2>Heart rate (MAX30102 on XIAO)</h2>
+<h2>Heart rate (MAX30102 on ESP32)</h2>
 <div class="card row">
   <div id="bpm">--<small> bpm</small></div>
   <div><div id="conn" class="pill warn">Starting...</div><p id="hint" class="help"></p></div>
@@ -361,7 +468,7 @@ async function tick() {
   try {
     const s = await (await fetch('/status')).json();
     $('bpm').innerHTML = (s.bpm ?? '--') + '<small> bpm</small>';
-    if (!s.connected) { set($('conn'), 'bad', 'XIAO not connected'); $('hint').textContent = 'Plug the XIAO into USB.'; }
+    if (!s.connected) { set($('conn'), 'bad', 'ESP32 not connected'); $('hint').textContent = 'Plug the ESP32 into USB.'; }
     else if (!s.streaming) { set($('conn'), 'bad', 'No data from sensor');
       $('hint').textContent = s.resets ? `The sensor keeps resetting itself (${s.resets} times): power problem. Check the VIN and GND solder joints.` : 'Waiting for the sensor; see device messages.'; }
     else if (!s.finger) { set($('conn'), 'warn', 'No finger'); $('hint').textContent = 'Rest a fingertip lightly on the sensor.'; }
@@ -435,12 +542,23 @@ def main():
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    p.add_argument('--port', help='serial port (default: first /dev/cu.usbmodem*)')
+    p.add_argument('--port', help='serial port (forces USB mode)')
+    p.add_argument(
+        '--usb',
+        action='store_true',
+        help='use USB instead of Wi-Fi (use when fall sensor is NOT on USB)',
+    )
+    p.add_argument(
+        '--wifi-only', action='store_true', help=argparse.SUPPRESS
+    )  # kept for back-compat
     p.add_argument('--http-port', type=int, default=8770)
     p.add_argument('--out', type=Path, default=ROOT / 'recordings')
     p.add_argument('--no-browser', action='store_true')
     args = p.parse_args()
-    station = Station(args.port, args.out)
+    wifi_only = (
+        not args.usb and not args.port
+    )  # default: Wi-Fi (avoids USB conflict with fall sensor)
+    station = Station(args.port, args.out, wifi_only=wifi_only)
     threading.Thread(target=station.reader, daemon=True).start()
     server = ThreadingHTTPServer(('127.0.0.1', args.http_port), make_handler(station))
     url = f'http://127.0.0.1:{args.http_port}'

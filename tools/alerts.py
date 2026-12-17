@@ -153,6 +153,7 @@ class AlertManager:
 
     def tick(self):
         with self.lock:
+            self._expire(self.clock())
             if self.state == 'checking' and self.clock() >= self.deadline:
                 self._escalate(f'no response in {self.response_s} s')
 
@@ -171,9 +172,15 @@ class AlertManager:
         self.state, self.resolved_at = state, self.clock()
         self._note(note)
 
+    def _expire(self, now):
+        # A finished check returns to idle so the next fall can raise a new one.
+        if self.state in ('ok', 'escalated') and now - self.resolved_at >= RESOLVED_HOLD_S:
+            self.state = 'idle'
+
     def status(self):
         with self.lock:
             now = self.clock()
+            self._expire(now)
             return {
                 'state': self.state,
                 'seconds_left': max(0, round(self.deadline - now))

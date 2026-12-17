@@ -125,7 +125,20 @@ bool findImu() {
         }
         Serial.printf("# Unsupported sensor at 0x%02X (WHO_AM_I=0x%02X)\n", c.addr, who);
     }
-    Serial.printf("# No LSM6DS3/LSM6DSOX/MPU6050 found on SDA %d, SCL %d\n", PIN_SDA, PIN_SCL);
+    // Scan the whole bus so the serial log shows what IS there
+    char scanBuf[120];
+    int scanLen = snprintf(scanBuf, sizeof(scanBuf),
+                           "# No IMU found on SDA %d SCL %d. I2C scan:", PIN_SDA, PIN_SCL);
+    int found = 0;
+    for (uint8_t a = 1; a < 127; ++a) {
+        Wire.beginTransmission(a);
+        if (Wire.endTransmission() == 0) {
+            scanLen += snprintf(scanBuf + scanLen, sizeof(scanBuf) - scanLen, " 0x%02X", a);
+            ++found;
+        }
+    }
+    if (!found) scanLen += snprintf(scanBuf + scanLen, sizeof(scanBuf) - scanLen, " none");
+    Serial.println(scanBuf);
     return false;
 }
 

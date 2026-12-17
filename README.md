@@ -34,6 +34,32 @@ Details: [wiki](docs/wiki/Home.md), [report notes](docs/report-notes.md),
 4. Optional: set up Telegram alerts (`tools/alerts.py setup`, below).
 5. Analyse with `tools/replay.py`, `tools/data_table.py` and the fall model (below).
 
+## Dashboard
+
+The debug dashboard is a React app (built with [Lovable](https://lovable.dev)) that shows
+both sensors live, records labelled sessions and runs guided test plans. The React frontend
+is not part of this repository; `tools/debug_bridge.py` serves the JSON API it reads, and
+`tools/collect.py` and `tools/heart_rate_page.py` work on their own without it.
+
+![Live tab: fall sensor state, IMU charts and heart-rate waveform](docs/figures/dashboard_live.png)
+
+![System status: node graph showing all data-flow paths](docs/figures/dashboard_system_status.png)
+
+**Start the back end** (two terminal windows):
+
+```sh
+# 1 — heart-rate sensor page (reads XIAO over USB)
+.venv/bin/python tools/heart_rate_page.py
+
+# 2 — debug bridge (aggregates both sensors, serves API at :8771)
+.venv/bin/python tools/debug_bridge.py
+```
+
+The bridge API is at `http://127.0.0.1:8771/api/status`.
+
+The bridge also runs the **fusion controller** automatically if `alerts.json` exists
+(set up Telegram first — see below).  To disable it: `--no-fusion`.
+
 ## Architecture
 
 ```mermaid
@@ -46,15 +72,18 @@ flowchart LR
     PAGE --> ALARM[Are you OK? alarm]
     ALARM -.->|no answer| TG[Telegram: wearer, then loved ones]
     REC --> TOOLS[replay, data table, fall model, figures]
-    PPG[MAX30102 pulse sensor] -.->|I2C, 50 Hz| XIAO[XIAO ESP32C3]
-    XIAO -.->|Wi-Fi TCP :8766 or USB| HRP[Mac: tools/heart_rate_page.py]
+    PPG[MAX30102 pulse sensor] -->|I2C, 50 Hz| XIAO[XIAO ESP32C3]
+    XIAO -->|USB serial| HRP[Mac: tools/heart_rate_page.py :8770]
+    HRP --> BRIDGE[Mac: tools/debug_bridge.py :8771]
+    ESP -.->|USB serial| BRIDGE
+    BRIDGE --> FUSION[tools/fusion_controller.py]
+    FUSION -.->|fall + abnormal HR| TG
+    BRIDGE --> DASH[Dashboard: localhost:5173]
     SIS[SisFall: training] --> TOOLS
     D1[D1NAMO: glucose + heart rate] --> TOOLS
 ```
 
-Dashed: the heart-rate node is built, but its sensor wiring is not yet validated (the
-module resets itself when it starts sampling; see `heart_rate/`). Figure:
-[docs/figures/0_architecture.png](docs/figures/0_architecture.png), drawn by
+Figure: [docs/figures/0_architecture.png](docs/figures/0_architecture.png), drawn by
 `tools/architecture_figure.py`.
 
 Detection runs on the ESP32; the network only carries data to the recorder. Recordings
@@ -73,7 +102,9 @@ Telegram alert, which carries no sensor data.
 | `tools/data_table.py` | One-page PDF table of all recordings |
 | `tools/fall_model.py`, `model_figures.py` | SisFall-trained classifier and report figures |
 | `tools/fusion_analysis.py` | Accelerometer vs gyroscope vs fused; fainting falls; end-to-end scores |
-| `heart_rate/`, `tools/heart_rate_page.py` | XIAO + MAX30102 pulse sketch (USB and Wi-Fi) and live heart-rate page |
+| `tools/debug_bridge.py` | Aggregates both sensors into a single JSON API (:8771); runs the fusion controller |
+| `tools/fusion_controller.py` | Combines fall + heart-rate readings and fires Telegram alerts on confirmed collapse |
+| `heart_rate/`, `tools/heart_rate_page.py` | XIAO + MAX30102 pulse sketch (USB and Wi-Fi) and live heart-rate page (:8770) |
 | `tools/architecture_figure.py` | Draws the architecture figure |
 | `tools/glucose_fusion.py` | Glucose, heart rate and movement on the open D1NAMO dataset |
 | `tools/export_tree.py`, `check_ai_port.py`, `ai_replay.cpp` | Export the tree to C; check the on-device AI matches Python |
@@ -204,6 +235,26 @@ demonstrates it. Set up once:
 2. The wearer and each loved one open the bot and press **Start**.
 3. `.venv/bin/python tools/alerts.py setup --token <token> --name <wearer's name>` and pick
    who is who. This writes the gitignored `alerts.json`; restart `tools/collect.py`.
+
+## Sensor fusion and automatic alerts
+
+`tools/fusion_controller.py` runs inside `debug_bridge.py` and combines the fall and
+heart-rate streams to reduce false alarms and catch collapses the fall detector alone would
+miss.
+
+| Trigger | Condition | Action |
+| --- | --- | --- |
+| Confirmed collapse | Fall detected + still < 0.15 g for 10 s + HR < 50 bpm or no HR reading | Immediate Telegram escalation (skips the 30 s check-in) |
+| Probable collapse | Fall detected + still for 10 s + HR normal | 30 s "Are you OK?" check-in; no reply → alert |
+| HR-only emergency | BPM < 50 for 60 s continuously (no fall required) | 30 s check-in |
+
+All thresholds are CLI flags (`--still-g`, `--still-s`, `--bpm-low`, `--bpm-high`,
+`--hr-missing-s`, `--hr-low-s`).  Test without sending real messages:
+
+```sh
+.venv/bin/python tools/debug_bridge.py --no-fusion   # disable
+.venv/bin/python tools/fusion_controller.py --dry-run # standalone, prints actions only
+```
 
 ## Analysis
 

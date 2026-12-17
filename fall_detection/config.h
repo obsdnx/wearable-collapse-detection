@@ -35,14 +35,14 @@
 // Starting values for experiments; tune using recordings from the intended mount.
 // Free fall is barely required: real and practice falls rarely feel light for long
 // (LSM6DSOX recordings, 14 Dec 2026). The stillness check prevents false alarms.
-#define FREEFALL_THRESHOLD_G 0.9f
+#define FREEFALL_THRESHOLD_G 0.7f
 #define FREEFALL_MIN_MS 20U
 #define FREEFALL_MAX_MS 1000U
-#define IMPACT_THRESHOLD_G 2.5f
+#define IMPACT_THRESHOLD_G 2.0f
 #define IMPACT_WINDOW_MS 500U
-#define STILLNESS_ACCEL_TOLERANCE_G 0.2f // magnitude must be near gravity (1 g)
-#define STILLNESS_GYRO_DPS 20.0f         // total angular speed
-#define STILLNESS_DURATION_MS 2000U
-#define CONFIRM_WINDOW_MS 5000U // deadline measured from impact
+#define STILLNESS_ACCEL_TOLERANCE_G 0.4f // magnitude must be near gravity (1 g)
+#define STILLNESS_GYRO_DPS 150.0f        // total angular speed
+#define STILLNESS_DURATION_MS 200U
+#define CONFIRM_WINDOW_MS 6000U // deadline measured from impact
 #define ALERT_COOLDOWN_MS 30000U
 #define MAX_SAMPLE_GAP_MS 100U // missing data cancels a candidate

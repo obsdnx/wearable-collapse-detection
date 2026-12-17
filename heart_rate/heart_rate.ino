@@ -1,7 +1,7 @@
-// MAX30102 pulse sensor on a XIAO ESP32C3: streams raw red and infrared light at 50 Hz
+// MAX30102 pulse sensor on an ESP32 dev board: streams raw red and infrared light at 50 Hz
 // over USB and Wi-Fi (TCP port 8766, token as for the fall detector);
 // tools/heart_rate_page.py computes the heart rate and records labelled sessions.
-// Wiring (XIAO): VIN -> 3V3, GND -> GND, SDA -> D10, SCL -> D9 (ESP32 dev board: SDA 18, SCL 5).
+// Wiring: VIN -> 3V3, GND -> GND, SDA -> GPIO5, SCL -> GPIO18.
 // No sensor library needed: the few registers used are written directly.
 #include <Wire.h>
 #include "config.h"
@@ -94,8 +94,8 @@ bool startSensor() {
     writeReg(REG_FIFO_CONFIG, (0b010 << 5) | 0x10);
     // ADC range 4096 nA, 200 samples/s, 411 us pulse (18-bit).
     writeReg(REG_SPO2_CONFIG, (0b01 << 5) | (0b010 << 2) | 0b11);
-    writeReg(REG_LED_RED, 0x1F); // about 6 mA
-    writeReg(REG_LED_IR, 0x1F);
+    writeReg(REG_LED_RED, 0x08); // about 1.5 mA (reduced to avoid power dip on ESP32 3V3)
+    writeReg(REG_LED_IR, 0x08);
     writeReg(REG_FIFO_WR, 0);
     writeReg(REG_OVF, 0);
     writeReg(REG_FIFO_RD, 0);
