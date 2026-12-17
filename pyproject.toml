@@ -1,0 +1,27 @@
+# Tool settings only (this repo is not a Python package).
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = [".context", "recordings", "report"]
+
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.ruff.lint]
+# E/W: style, F: real bugs (unused names, undefined names), I: import order, UP: modern syntax, B: likely bugs
+select = ["E", "W", "F", "I", "UP", "B"]
+ignore = [
+    "E501",  # the formatter handles line length; long strings are allowed
+    "B905",  # zip(strict=) would change runtime behaviour
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["tools"]
+
+[tool.pyright]
+include = ["tools", "tests", "hardware"]
+exclude = [".context", "recordings", ".venv"]
+extraPaths = ["tools"]
+venvPath = "."
+venv = ".venv"

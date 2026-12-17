@@ -3,12 +3,12 @@ import csv
 import io
 import json
 import socket
-import threading
-from pathlib import Path
 import tempfile
+import threading
 import unittest
+from pathlib import Path
 
-from tools.record_imu import capture, parse_sample, Timeline, TcpConnection, EventTracker
+from tools.record_imu import EventTracker, TcpConnection, Timeline, capture, parse_sample
 
 BASE = '100,0.0000,0.0000,1.0000,0.00,0.00,0.00,1.000,0.00,NORMAL,0'
 RAW = BASE + ',0,0,4098,0,0,0'
@@ -27,7 +27,7 @@ class FakeSerial:
         try:
             return next(self.chunks)
         except StopIteration:
-            raise self.failure()
+            raise self.failure() from None
 
 
 class RecorderTests(unittest.TestCase):
@@ -84,8 +84,11 @@ class RecorderTests(unittest.TestCase):
             connection = TcpConnection('127.0.0.1', server.getsockname()[1])
             try:
                 connection.open()
-                with tempfile.TemporaryDirectory() as tmp, \
-                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                with (
+                    tempfile.TemporaryDirectory() as tmp,
+                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stderr(io.StringIO()),
+                ):
                     folder = Path(tmp)
                     self.assertEqual(capture(connection, folder, 'test', 2), 1)
                     info = json.loads((folder / 'session.json').read_text())
@@ -104,9 +107,14 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(parse_sample(RAW)['raw_az'], '4098')
 
     def test_invalid_samples(self):
-        invalid = [BASE + ',0', BASE.replace('1.0000', 'nan'),
-                   BASE.replace('NORMAL', 'BOGUS'), RAW.replace('4098', '32768'),
-                   BASE.replace('100,', '-1,', 1), BASE[:-1] + '2']
+        invalid = [
+            BASE + ',0',
+            BASE.replace('1.0000', 'nan'),
+            BASE.replace('NORMAL', 'BOGUS'),
+            RAW.replace('4098', '32768'),
+            BASE.replace('100,', '-1,', 1),
+            BASE[:-1] + '2',
+        ]
         for row in invalid:
             with self.subTest(row=row), self.assertRaises(ValueError):
                 parse_sample(row)
@@ -124,7 +132,9 @@ class RecorderTests(unittest.TestCase):
         stream = ('# Ready\ninvalid boot text\n' + RAW + '\n' + event + '\n').encode()
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
             folder = Path(tmp)
-            status = capture(FakeSerial([stream[:31], stream[31:80], stream[80:]]), folder, 'walking', 0)
+            status = capture(
+                FakeSerial([stream[:31], stream[31:80], stream[80:]]), folder, 'walking', 0
+            )
             with (folder / 'samples.csv').open() as f:
                 rows = list(csv.DictReader(f))
             info = json.loads((folder / 'session.json').read_text())
@@ -139,8 +149,11 @@ class RecorderTests(unittest.TestCase):
             self.assertEqual((folder / 'serial.log').read_bytes(), stream)
 
     def test_disconnect_preserves_samples(self):
-        with tempfile.TemporaryDirectory() as tmp, \
-             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
             folder = Path(tmp)
             status = capture(FakeSerial([(BASE + '\n').encode()], OSError), folder, 'rest', 0)
             self.assertEqual(status, 1)

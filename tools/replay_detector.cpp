@@ -11,7 +11,9 @@ int main() {
     int furthest = 0, falls = 0;
     while (std::scanf("%lu %f %f %f %f %f %f", &t, &ax, &ay, &az, &gx, &gy, &gz) == 7) {
         bool fall = detector.update(ax, ay, az, gx, gy, gz, static_cast<uint32_t>(t));
-        int stage = fall ? 4 : detector.state == FallState::COOLDOWN ? 0 : static_cast<int>(detector.state);
+        int stage = fall                                    ? 4
+                    : detector.state == FallState::COOLDOWN ? 0
+                                                            : static_cast<int>(detector.state);
         falls += fall;
         if (stage > furthest) furthest = stage;
     }

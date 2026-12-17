@@ -23,11 +23,13 @@ public:
 
     // Returns true when a candidate has just been classified (details in result()).
     bool update(float ax, float ay, float az, float gx, float gy, float gz, uint32_t now) {
-        if (count > 0 && uint32_t(now - lastMs) > MAX_GAP_MS) reset();  // never bridge gaps
+        if (count > 0 && uint32_t(now - lastMs) > MAX_GAP_MS) reset(); // never bridge gaps
         lastMs = now;
         int32_t i = count++;
-        Sample& s = buf[i % N];
-        s.ax = ax; s.ay = ay; s.az = az;
+        Sample &s = buf[i % N];
+        s.ax = ax;
+        s.ay = ay;
+        s.az = az;
         s.mag = std::sqrt(ax * ax + ay * ay + az * az);
         s.wmag = std::sqrt(gx * gx + gy * gy + gz * gz);
         s.ms = now;
@@ -49,29 +51,32 @@ public:
         return false;
     }
 
-    const Result& result() const { return last; }
+    const Result &result() const { return last; }
 
 private:
-    static constexpr int32_t PRE = 260;          // 2.5 s of history before the peak
-    static constexpr int32_t POST = 624;         // 6 s after the peak
-    static constexpr int32_t N = 1024;           // ring buffer, > PRE + POST
-    static constexpr int32_t PEAK_SEARCH = 260;  // 2.5 s to find the local maximum
-    static constexpr int32_t SEPARATION = 520;   // 5 s between candidates
+    static constexpr int32_t PRE = 260;         // 2.5 s of history before the peak
+    static constexpr int32_t POST = 624;        // 6 s after the peak
+    static constexpr int32_t N = 1024;          // ring buffer, > PRE + POST
+    static constexpr int32_t PEAK_SEARCH = 260; // 2.5 s to find the local maximum
+    static constexpr int32_t SEPARATION = 520;  // 5 s between candidates
     static constexpr float CANDIDATE_G = 1.8f;
     static constexpr uint32_t MAX_GAP_MS = 100;
     static constexpr float FS = 104.0f;
 
-    struct Sample { float ax, ay, az, mag, wmag; uint32_t ms; };
+    struct Sample {
+        float ax, ay, az, mag, wmag;
+        uint32_t ms;
+    };
     Sample buf[N];
     int32_t count = 0, peak = -1, lastPeak = -SEPARATION, searchEnd = 0;
     uint32_t lastMs = 0;
     Result last{};
 
-    const Sample& at(int32_t i) const { return buf[i % N]; }
+    const Sample &at(int32_t i) const { return buf[i % N]; }
 
     // Same windows as fall_model.window(): [i + int(start_s * 104), i + int(end_s * 104)).
     void classify(int32_t i) {
-        float* f = last.f;
+        float *f = last.f;
         f[AI_PEAK_G] = at(i).mag;
 
         float minPre = 1e9f;
@@ -109,7 +114,8 @@ private:
         meanAcc(i + 156, i + 624, a);
         float dot = b[0] * a[0] + b[1] * a[1] + b[2] * a[2];
         float norms = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]) *
-                      std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) + 1e-9f;
+                          std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) +
+                      1e-9f;
         float c = std::fmax(-1.0f, std::fmin(1.0f, dot / norms));
         f[AI_TILT_CHANGE_DEG] = std::acos(c) * 57.29578f;
 
@@ -117,7 +123,7 @@ private:
         last.fall = aiTreePredictsFall(f);
     }
 
-    float stdMag(int32_t from, int32_t to) const {  // population std (two-pass), like numpy
+    float stdMag(int32_t from, int32_t to) const { // population std (two-pass), like numpy
         float n = float(to - from), mean = 0, sq = 0;
         for (int32_t k = from; k < to; ++k) mean += at(k).mag;
         mean /= n;
@@ -126,7 +132,11 @@ private:
     }
 
     void meanAcc(int32_t from, int32_t to, float out[3]) const {
-        for (int32_t k = from; k < to; ++k) { out[0] += at(k).ax; out[1] += at(k).ay; out[2] += at(k).az; }
+        for (int32_t k = from; k < to; ++k) {
+            out[0] += at(k).ax;
+            out[1] += at(k).ay;
+            out[2] += at(k).az;
+        }
         for (int j = 0; j < 3; ++j) out[j] /= float(to - from);
     }
 };

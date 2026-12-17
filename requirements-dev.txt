@@ -1,0 +1,4 @@
+# Formatting and linting (make fmt / make lint)
+-r requirements.txt
+ruff
+clang-format

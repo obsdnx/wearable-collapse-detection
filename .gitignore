@@ -4,3 +4,5 @@ __pycache__/
 recordings/
 fall_detection/secrets.h
 alerts.json
+heart_rate/secrets.h
+report/

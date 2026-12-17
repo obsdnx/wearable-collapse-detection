@@ -18,6 +18,7 @@ python3.11 -m venv .context/ml-venv && .context/ml-venv/bin/pip install -r requi
 .context/ml-venv/bin/python tools/export_tree.py     # writes fall_detection/fall_model.h
 .context/ml-venv/bin/python tools/check_ai_port.py   # C++ vs Python on own recordings
 .context/ml-venv/bin/python tools/model_figures.py   # docs/figures/
+.context/ml-venv/bin/python tools/fusion_analysis.py # sensor fusion, fainting, end to end
 ```
 
 (scikit-learn has no wheels for the newest Python yet, hence 3.11; the mirror above is
@@ -47,3 +48,37 @@ unofficial.)
 The impact-only model catches more of our falls but would alarm on roughly one in ten
 everyday jolts, so it was rejected: an alert must be believable. The tree was deployed for
 its size (13 leaves, no library) and speed (0.56 ms).
+
+## Sensor fusion and fainting falls (`tools/fusion_analysis.py`)
+
+Depth-4 tree retrained on each sensor alone, scored **end to end per recording** (a fall
+counts only if Stage A fired and the tree said fall; an activity is a false alarm if any of
+its candidates was called a fall). SisFall mirror: 1,798 fall and 2,707 activity files.
+
+| Features | Falls caught | False alarms | Fainting falls (F06, F07, F13–F15) | Own falls |
+| --- | --- | --- | --- | --- |
+| Accelerometer only (8) | 98.3% | 40 (1.5%) | 97.5% | 10/18 |
+| Gyroscope only (3) | 94.8% | 244 (9.0%) | 89.3% | 3/18 |
+| **Fused (10, deployed)** | **98.8%** | **27 (1.0%)** | **98.3%** | **11/18** |
+
+Fusion cuts false alarms by a third compared with the accelerometer alone. With the random
+forest, the accelerometer alone matches the fused set (98.8%), so fusion matters most for
+the small on-device tree. Stage A missed 4 fall recordings (peak below 1.8 g); 3 were fainting.
+
+## Second data source: glucose, heart rate and movement (`tools/glucose_fusion.py`)
+
+Open D1NAMO dataset (Dubosson et al., 2018; [Zenodo](https://zenodo.org/records/5651217),
+CC BY-SA 4.0): 9 people with type 1 diabetes, chest strap (1 Hz heart rate, activity,
+posture) plus CGM (glucose every 5 min), about four days each. Download instructions are in
+the script's docstring (two files, about 1.3 GB).
+
+| Result | Value |
+| --- | --- |
+| Wearable data | 451 h (18.8 days), 8,055 CGM readings |
+| Readings taken while the strap was worn | 3,957 (331 low, < 3.9 mmol/L) |
+| ... with a trustworthy heart rate (confidence ≥ 80%) | 1,764 |
+| Resting heart rate, low minus normal glucose (3 people with ≥ 5 low readings) | −1, +4, −1 bpm |
+| Lying and still, low vs normal glucose | 12% vs 12% |
+
+Heart rate and posture do not flag low glucose on their own; the CGM reading is what gives
+a detected collapse its meaning. Figure: [5_d1namo_glucose_hr.png](../figures/5_d1namo_glucose_hr.png).

@@ -20,7 +20,10 @@ struct Trace {
         sample(3.5f);
         assert(detector.state == FallState::STILLNESS_WAIT);
     }
-    void fall() { impact(); hold(1.0f, 2100); }
+    void fall() {
+        impact();
+        hold(1.0f, 2100);
+    }
 };
 
 int main() {
@@ -42,7 +45,10 @@ int main() {
     { // Stationary, ordinary movement and an isolated tap are not falls.
         Trace t;
         t.hold(1, 3000);
-        for (int i = 0; i < 100; ++i) { t.sample(0.8f, 50); t.sample(1.3f, 60); }
+        for (int i = 0; i < 100; ++i) {
+            t.sample(0.8f, 50);
+            t.sample(1.3f, 60);
+        }
         t.sample(3.5f);
         t.hold(1, 3000);
         assert(t.alerts == 0);
@@ -73,7 +79,7 @@ int main() {
     { // Rotation at constant acceleration magnitude is not stillness.
         Trace t;
         t.impact();
-        t.hold(1, CONFIRM_WINDOW_MS + 100, 60);
+        t.hold(1, CONFIRM_WINDOW_MS + 100, 200); // 200 dps > STILLNESS_GYRO_DPS (150)
         t.hold(1, 3000);
         assert(t.alerts == 0);
         assert(t.detector.state == FallState::NORMAL);
@@ -81,18 +87,18 @@ int main() {
     { // Constant low acceleration is not stillness either.
         Trace t;
         t.impact();
-        t.hold(0.6f, CONFIRM_WINDOW_MS + 100);
+        t.hold(0.5f, CONFIRM_WINDOW_MS + 100); // |0.5-1.0|=0.5 > STILLNESS_ACCEL_TOLERANCE_G (0.4)
         t.hold(1, 3000);
         assert(t.alerts == 0);
     }
     { // Stillness must be continuous, starting after motion stops.
         Trace t;
         t.impact();
-        t.hold(1, 1500);
-        t.sample(1, 100);
-        t.hold(1, 1500);
+        t.hold(1, STILLNESS_DURATION_MS - 10); // just under the threshold — no detection
+        t.sample(1, 200);                      // interrupt (200 dps > STILLNESS_GYRO_DPS)
+        t.hold(1, STILLNESS_DURATION_MS - 10); // reset again — still no detection
         assert(t.alerts == 0);
-        t.hold(1, 600);
+        t.hold(1, STILLNESS_DURATION_MS + 20); // full continuous window — detected
         assert(t.alerts == 1);
     }
     { // A missing sample interval must not bridge free-fall into impact.
@@ -106,8 +112,8 @@ int main() {
     { // Nor may a sample gap bridge the stillness timer.
         Trace t;
         t.impact();
-        t.hold(1, 1000);
-        t.now += 2000;
+        t.hold(1, STILLNESS_DURATION_MS - 10); // just under threshold — no detection yet
+        t.now += 2000;                         // gap > MAX_SAMPLE_GAP_MS cancels candidate
         t.hold(1, 3000);
         assert(t.alerts == 0);
     }

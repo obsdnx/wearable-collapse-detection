@@ -12,13 +12,14 @@ Setup (once):
   3. .venv/bin/python tools/alerts.py setup --token <bot token>
      lists the chat IDs that pressed Start and writes alerts.json (gitignored).
 """
+
 import argparse
 import json
-from pathlib import Path
 import threading
 import time
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / 'alerts.json'
@@ -38,8 +39,9 @@ class Telegram:
         self.base = f'https://api.telegram.org/bot{token}/'
 
     def call(self, method, http_timeout=10, **params):
-        data = urllib.parse.urlencode({k: json.dumps(v) if isinstance(v, (dict, list)) else v
-                                       for k, v in params.items()}).encode()
+        data = urllib.parse.urlencode(
+            {k: json.dumps(v) if isinstance(v, (dict, list)) else v for k, v in params.items()}
+        ).encode()
         with urllib.request.urlopen(self.base + method, data, timeout=http_timeout) as r:
             reply = json.loads(r.read())
         if not reply.get('ok'):
@@ -49,7 +51,9 @@ class Telegram:
     def send(self, chat_id, text, buttons=None):
         params = {'chat_id': chat_id, 'text': text}
         if buttons:
-            params['reply_markup'] = {'inline_keyboard': [[{'text': t, 'callback_data': d} for t, d in buttons]]}
+            params['reply_markup'] = {
+                'inline_keyboard': [[{'text': t, 'callback_data': d} for t, d in buttons]]
+            }
         self.call('sendMessage', **params)
 
     def poll(self, on_reply, stop):
@@ -75,7 +79,9 @@ class Telegram:
                     on_reply(str(q['message']['chat']['id']), q.get('data', ''))
                 elif 'message' in u:
                     text = u['message'].get('text', '').lower()
-                    answer = 'help' if 'help' in text else 'ok' if 'ok' in text or 'fine' in text else ''
+                    answer = (
+                        'help' if 'help' in text else 'ok' if 'ok' in text or 'fine' in text else ''
+                    )
                     if answer:
                         on_reply(str(u['message']['chat']['id']), answer)
 
@@ -107,12 +113,14 @@ class AlertManager:
         """Send in the background so a slow network never blocks detection."""
         if not self.sender or not chat_id:
             return
+
         def work():
             try:
                 self.sender.send(chat_id, text, buttons)
             except OSError as exc:
                 with self.lock:
                     self._note(f'Telegram failed: {exc}')
+
         threading.Thread(target=work, daemon=True).start()
 
     def trigger(self, source):
@@ -122,8 +130,11 @@ class AlertManager:
                 return False
             self.state, self.deadline = 'checking', now + self.response_s
             self._note(f'Possible fall ({source}); asking the wearer')
-            self._send(self.wearer, f'Possible fall detected at {time.strftime("%H:%M")}. Are you OK?',
-                       [('✅ I\'m OK', 'ok'), ('🆘 I need help', 'help')])
+            self._send(
+                self.wearer,
+                f'Possible fall detected at {time.strftime("%H:%M")}. Are you OK?',
+                [("✅ I'm OK", 'ok'), ('🆘 I need help', 'help')],
+            )
             return True
 
     def respond(self, answer, via):
@@ -142,13 +153,16 @@ class AlertManager:
 
     def tick(self):
         with self.lock:
+            self._expire(self.clock())
             if self.state == 'checking' and self.clock() >= self.deadline:
                 self._escalate(f'no response in {self.response_s} s')
 
     def _escalate(self, reason):
         self._finish('escalated', f'Loved ones alerted: {reason}')
-        text = (f'⚠ {self.name} may have fallen at {time.strftime("%H:%M")} and '
-                f'{"asked for help" if "help" in reason else "has not responded"}. Please check on them.')
+        text = (
+            f'⚠ {self.name} may have fallen at {time.strftime("%H:%M")} and '
+            f'{"asked for help" if "help" in reason else "has not responded"}. Please check on them.'
+        )
         for chat in self.contacts:
             self._send(chat, text)
         if not self.contacts:
@@ -158,13 +172,23 @@ class AlertManager:
         self.state, self.resolved_at = state, self.clock()
         self._note(note)
 
+    def _expire(self, now):
+        # A finished check returns to idle so the next fall can raise a new one.
+        if self.state in ('ok', 'escalated') and now - self.resolved_at >= RESOLVED_HOLD_S:
+            self.state = 'idle'
+
     def status(self):
         with self.lock:
             now = self.clock()
-            return {'state': self.state,
-                    'seconds_left': max(0, round(self.deadline - now)) if self.state == 'checking' else None,
-                    'telegram': self.telegram_ready,
-                    'log': [{'age': round(now - t), 'text': x} for t, x in reversed(self.log)]}
+            self._expire(now)
+            return {
+                'state': self.state,
+                'seconds_left': max(0, round(self.deadline - now))
+                if self.state == 'checking'
+                else None,
+                'telegram': self.telegram_ready,
+                'log': [{'age': round(now - t), 'text': x} for t, x in reversed(self.log)],
+            }
 
 
 def setup(token, name):
@@ -176,20 +200,39 @@ def setup(token, name):
         if chat:
             chats[str(chat['id'])] = chat.get('first_name') or chat.get('title') or '?'
     if not chats:
-        raise SystemExit('No chats found. Each person must open the bot in Telegram and press Start, then rerun.')
+        raise SystemExit(
+            'No chats found. Each person must open the bot in Telegram and press Start, then rerun.'
+        )
     print('People who pressed Start:')
     ids = list(chats)
     for i, cid in enumerate(ids, 1):
         print(f'  {i}. {chats[cid]} (chat id {cid})')
     wearer = ids[int(input('Number of the WEARER: ')) - 1]
-    contacts = [ids[int(x) - 1] for x in input('Numbers of the LOVED ONES (comma-separated): ').split(',') if x.strip()]
-    CONFIG.write_text(json.dumps({'telegram_token': token, 'name': name, 'wearer_chat_id': wearer,
-                                  'contact_chat_ids': contacts, 'response_s': RESPONSE_S}, indent=2) + '\n')
+    contacts = [
+        ids[int(x) - 1]
+        for x in input('Numbers of the LOVED ONES (comma-separated): ').split(',')
+        if x.strip()
+    ]
+    CONFIG.write_text(
+        json.dumps(
+            {
+                'telegram_token': token,
+                'name': name,
+                'wearer_chat_id': wearer,
+                'contact_chat_ids': contacts,
+                'response_s': RESPONSE_S,
+            },
+            indent=2,
+        )
+        + '\n'
+    )
     print(f'Saved {CONFIG} (gitignored). Restart tools/collect.py to use it.')
 
 
 if __name__ == '__main__':
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = p.add_subparsers(dest='cmd', required=True)
     s = sub.add_parser('setup')
     s.add_argument('--token', required=True)

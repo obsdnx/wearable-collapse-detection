@@ -10,30 +10,44 @@
 #define WIFI_SSID ""
 #define WIFI_PASSWORD ""
 #endif
+#ifndef WIFI_HOSTNAME
+#define WIFI_HOSTNAME "esp32-fall-sensor"
+#endif
 #ifndef STREAM_TOKEN
-#define STREAM_TOKEN ""  // empty: no recorder authentication (old behaviour)
+#define STREAM_TOKEN "" // empty: no recorder authentication (old behaviour)
 #endif
 
 // Plain-language reason for the last failed connection attempt.
-inline const char* describeWifiFailure(uint8_t reason) {
+inline const char *describeWifiFailure(uint8_t reason) {
     switch (reason) {
-        case 0: return "";
-        case 201: return "network not found (wrong name, router off, or 5 GHz only)";
-        case 210: case 211: return "network found but its security mode is not supported";
-        case 15: case 202: case 204: return "wrong password";
-        case 2: case 203: return "router refused the connection";
-        case 200: return "signal lost";
-        default: return "other";
+    case 0:
+        return "";
+    case 201:
+        return "network not found (wrong name, router off, or 5 GHz only)";
+    case 210:
+    case 211:
+        return "network found but its security mode is not supported";
+    case 15:
+    case 202:
+    case 204:
+        return "wrong password";
+    case 2:
+    case 203:
+        return "router refused the connection";
+    case 200:
+        return "signal lost";
+    default:
+        return "other";
     }
 }
 
 // One recorder at a time. With STREAM_TOKEN set, a client must send "<token>\n" within
 // WIFI_AUTH_TIMEOUT_MS before any data is sent; an unauthenticated client is replaced by
-// the next connection, so it cannot occupy the slot. One bounded pending frame: socket
+// the next connection, so it cannot occupy the slot. One bounded pending buffer: socket
 // writes never wait for a slow recorder, and sampling/detection continue locally.
 class WifiStream {
 public:
-    void begin(const char* csvHeader) {
+    void begin(const char *csvHeader) {
         header = csvHeader;
         if (strlen(WIFI_SSID) == 0) {
             Serial.println("# Wi-Fi disabled: create secrets.h to enable streaming.");
@@ -41,13 +55,13 @@ public:
         }
         enabled = true;
         WiFi.persistent(false);
-        WiFi.setHostname("esp32-fall-sensor");
+        WiFi.setHostname(WIFI_HOSTNAME);
         WiFi.mode(WIFI_STA);
         WiFi.setAutoReconnect(true);
         WiFi.setSleep(WIFI_MODEM_SLEEP != 0);
-        WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
-            lastReason() = info.wifi_sta_disconnected.reason;
-        }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+        WiFi.onEvent([](WiFiEvent_t,
+                        WiFiEventInfo_t info) { lastReason() = info.wifi_sta_disconnected.reason; },
+                     ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
         listNetworks();
         WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
         lastRetryAt = millis();
@@ -55,7 +69,7 @@ public:
     }
 
     bool connected() const { return enabled && WiFi.status() == WL_CONNECTED; }
-    const char* failure() const { return enabled ? describeWifiFailure(lastReason()) : "disabled"; }
+    const char *failure() const { return enabled ? describeWifiFailure(lastReason()) : "disabled"; }
 
     void update(uint32_t now) {
         if (!enabled) return;
@@ -69,8 +83,8 @@ public:
             if (uint32_t(now - lastRetryAt) >= WIFI_RETRY_MS) {
                 lastRetryAt = now;
                 WiFi.reconnect();
-                Serial.printf("# Wi-Fi retrying \"%s\"; last failure: %s (code %u)\n",
-                              WIFI_SSID, describeWifiFailure(lastReason()), lastReason());
+                Serial.printf("# Wi-Fi retrying \"%s\"; last failure: %s (code %u)\n", WIFI_SSID,
+                              describeWifiFailure(lastReason()), lastReason());
             }
             return;
         }
@@ -85,9 +99,9 @@ public:
         NetworkClient incoming = server.accept();
         if (incoming) {
             if (client.fd() >= 0 && authed) {
-                incoming.stop();  // one authenticated recorder at a time
+                incoming.stop(); // one authenticated recorder at a time
             } else {
-                if (client.fd() >= 0) closeClient();  // unauthenticated client loses the slot
+                if (client.fd() >= 0) closeClient(); // unauthenticated client loses the slot
                 client = incoming;
                 dropped = 0;
                 tokenLen = 0;
@@ -111,34 +125,38 @@ public:
         int sent = ::send(client.fd(), pending + offset, length - offset, MSG_DONTWAIT);
         if (sent > 0) {
             offset += static_cast<size_t>(sent);
+            queuedAt = now; // progress: the stall timer counts from the last successful send
             if (offset == length) length = offset = 0;
         } else if (sent == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
             closeClient();
         }
     }
 
-    void publish(const char* line, uint32_t now) {
+    // Appends to the pending buffer, so a status or AI line queued in the same loop as a
+    // sample is no longer lost. Drops (and later reports) lines only when the buffer is full.
+    void publish(const char *line, uint32_t now) {
         if (client.fd() < 0 || !authed) return;
-        if (length != 0) {
+        if (offset != 0) { // move the unsent part to the front to make room
+            memmove(pending, pending + offset, length - offset);
+            length -= offset;
+            offset = 0;
+        }
+        size_t room = sizeof(pending) - length;
+        int count = dropped ? snprintf(pending + length, room,
+                                       "# Wi-Fi dropped %lu frames while busy\n%s\n",
+                                       static_cast<unsigned long>(dropped), line)
+                            : snprintf(pending + length, room, "%s\n", line);
+        if (count < 0 || static_cast<size_t>(count) >= room) {
             ++dropped;
             return;
         }
-        int count = dropped
-            ? snprintf(pending, sizeof(pending), "# Wi-Fi dropped %lu frames while busy\n%s\n",
-                       static_cast<unsigned long>(dropped), line)
-            : snprintf(pending, sizeof(pending), "%s\n", line);
-        if (count < 0 || static_cast<size_t>(count) >= sizeof(pending)) {
-            ++dropped;
-            return;
-        }
-        length = static_cast<size_t>(count);
-        offset = 0;
+        if (length == 0) queuedAt = now;
+        length += static_cast<size_t>(count);
         dropped = 0;
-        queuedAt = now;
     }
 
 private:
-    static volatile uint8_t& lastReason() {
+    static volatile uint8_t &lastReason() {
         static volatile uint8_t reason = 0;
         return reason;
     }
@@ -159,15 +177,16 @@ private:
         }
         if (!found) {
             Serial.printf("# \"%s\" NOT visible: check the network name in secrets.h and that "
-                          "the router broadcasts on 2.4 GHz.\n", WIFI_SSID);
+                          "the router broadcasts on 2.4 GHz.\n",
+                          WIFI_SSID);
         }
         WiFi.scanDelete();
     }
 
     NetworkServer server{WIFI_STREAM_PORT};
     NetworkClient client;
-    const char* header = "";
-    char pending[512]{};
+    const char *header = "";
+    char pending[1536]{}; // a few samples plus status/AI lines
     size_t length = 0, offset = 0;
     uint32_t queuedAt = 0, lastRetryAt = 0, dropped = 0;
     bool enabled = false, listening = false;
@@ -199,10 +218,11 @@ private:
                 if (tokenLen < sizeof(token) - 1) token[tokenLen++] = c;
                 continue;
             }
-            const char* expected = STREAM_TOKEN;
+            const char *expected = STREAM_TOKEN;
             size_t n = strlen(expected);
             uint8_t diff = tokenLen != n;
-            for (size_t i = 0; i < n; ++i) diff |= uint8_t(i < tokenLen ? token[i] : 0) ^ uint8_t(expected[i]);
+            for (size_t i = 0; i < n; ++i)
+                diff |= uint8_t(i < tokenLen ? token[i] : 0) ^ uint8_t(expected[i]);
             if (diff) {
                 Serial.println("# Wi-Fi: rejected a client with the wrong token.");
                 closeClient();
