@@ -20,7 +20,10 @@ struct Trace {
         sample(3.5f);
         assert(detector.state == FallState::STILLNESS_WAIT);
     }
-    void fall() { impact(); hold(1.0f, 2100); }
+    void fall() {
+        impact();
+        hold(1.0f, 2100);
+    }
 };
 
 int main() {
@@ -42,7 +45,10 @@ int main() {
     { // Stationary, ordinary movement and an isolated tap are not falls.
         Trace t;
         t.hold(1, 3000);
-        for (int i = 0; i < 100; ++i) { t.sample(0.8f, 50); t.sample(1.3f, 60); }
+        for (int i = 0; i < 100; ++i) {
+            t.sample(0.8f, 50);
+            t.sample(1.3f, 60);
+        }
         t.sample(3.5f);
         t.hold(1, 3000);
         assert(t.alerts == 0);

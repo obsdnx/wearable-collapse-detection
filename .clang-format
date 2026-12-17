@@ -1,0 +1,9 @@
+# C++ / Arduino style for fall_detection/, heart_rate/, i2c_scanner/, tests/ and tools/*.cpp
+BasedOnStyle: LLVM
+IndentWidth: 4
+AccessModifierOffset: -4
+ColumnLimit: 100
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: Inline
+SortIncludes: Never

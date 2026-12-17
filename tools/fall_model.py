@@ -15,13 +15,14 @@ Usage:
       --ours recordings --since 20261214T16
 Needs requirements-ml.txt (scikit-learn wheels exist for Python 3.11-3.14).
 """
+
 import argparse
 import csv
 import json
-from pathlib import Path
 import pickle
 import re
 import sys
+from pathlib import Path
 
 import numpy as np
 from sklearn.ensemble import RandomForestClassifier
@@ -29,14 +30,24 @@ from sklearn.model_selection import GroupKFold
 from sklearn.tree import DecisionTreeClassifier, export_text
 
 FS = 104.0
-CANDIDATE_G = 1.8          # Stage A: peaks below this are never falls (checked on SisFall below)
-SEPARATION_S = 5.0         # one candidate per 5 s
-POST_REQUIRED_S = 3.0      # need this much data after the peak to judge stillness
-ACC_LSB_G = 32 / 8192      # ADXL345: +-16 g, 13 bit
+CANDIDATE_G = 1.8  # Stage A: peaks below this are never falls (checked on SisFall below)
+SEPARATION_S = 5.0  # one candidate per 5 s
+POST_REQUIRED_S = 3.0  # need this much data after the peak to judge stillness
+ACC_LSB_G = 32 / 8192  # ADXL345: +-16 g, 13 bit
 GYRO_LSB_DPS = 4000 / 65536  # ITG3200: +-2000 deg/s, 16 bit
 
-FEATURES = ['peak_g', 'min_pre_g', 'low_ms', 'jerk_gps', 'gyro_peak_dps', 'pre_std_g',
-            'post_std_g', 'post_gyro_dps', 'post_still_frac', 'tilt_change_deg']
+FEATURES = [
+    'peak_g',
+    'min_pre_g',
+    'low_ms',
+    'jerk_gps',
+    'gyro_peak_dps',
+    'pre_std_g',
+    'post_std_g',
+    'post_gyro_dps',
+    'post_still_frac',
+    'tilt_change_deg',
+]
 IMPACT_ONLY = FEATURES[:6]  # what is known at the moment of impact
 FILE_RE = re.compile(r'([DF])(\d\d)_(S[AE]\d\d)_R(\d\d)\.txt$')
 
@@ -71,9 +82,17 @@ def load_sisfall(folder, cache):
         if not m:
             continue
         acc, gyro = load_sisfall_file(path)
-        items.append({'name': path.name, 'kind': m[1], 'code': m[1] + m[2], 'subject': m[3],
-                      'elderly': m[3].startswith('SE'), 'acc': acc.astype(np.float32),
-                      'gyro': gyro.astype(np.float32)})
+        items.append(
+            {
+                'name': path.name,
+                'kind': m[1],
+                'code': m[1] + m[2],
+                'subject': m[3],
+                'elderly': m[3].startswith('SE'),
+                'acc': acc.astype(np.float32),
+                'gyro': gyro.astype(np.float32),
+            }
+        )
     with cache.open('wb') as f:
         pickle.dump(items, f)
     return items
@@ -90,10 +109,17 @@ def load_ours(folder, since):
         if len(rows) < 2 * FS or meta.get('expected_fall') not in ('yes', 'no'):
             continue
         num = np.array([[float(r[k]) for k in ('ax', 'ay', 'az', 'gx', 'gy', 'gz')] for r in rows])
-        items.append({'name': meta_path.parent.name, 'label': meta['label'],
-                      'kind': 'F' if meta['expected_fall'] == 'yes' else 'D',
-                      'multi': meta['expected_fall'] == 'yes' and meta.get('elapsed_s', 0) > 30,
-                      'acc': num[:, :3], 'gyro': num[:, 3:], 'rows': rows})
+        items.append(
+            {
+                'name': meta_path.parent.name,
+                'label': meta['label'],
+                'kind': 'F' if meta['expected_fall'] == 'yes' else 'D',
+                'multi': meta['expected_fall'] == 'yes' and meta.get('elapsed_s', 0) > 30,
+                'acc': num[:, :3],
+                'gyro': num[:, 3:],
+                'rows': rows,
+            }
+        )
     return items
 
 
@@ -162,15 +188,23 @@ def events(items):
             X.append(features(it['acc'], it['gyro'], i))
             y.append(1 if it['kind'] == 'F' else 0)
             groups.append(it.get('subject', 'ours'))
-            info.append({'name': it['name'], 'code': it.get('code', it.get('label')),
-                         'elderly': it.get('elderly', False), 't': i / FS})
+            info.append(
+                {
+                    'name': it['name'],
+                    'code': it.get('code', it.get('label')),
+                    'elderly': it.get('elderly', False),
+                    't': i / FS,
+                }
+            )
     return np.array(X), np.array(y), np.array(groups), info, skipped
 
 
 # ---------------------------------------------------------------- evaluation
 def scores(y, p):
-    tp = int(((p == 1) & (y == 1)).sum()); fn = int(((p == 0) & (y == 1)).sum())
-    tn = int(((p == 0) & (y == 0)).sum()); fp = int(((p == 1) & (y == 0)).sum())
+    tp = int(((p == 1) & (y == 1)).sum())
+    fn = int(((p == 0) & (y == 1)).sum())
+    tn = int(((p == 0) & (y == 0)).sum())
+    fp = int(((p == 1) & (y == 0)).sum())
     sens = tp / (tp + fn) if tp + fn else float('nan')
     spec = tn / (tn + fp) if tn + fp else float('nan')
     return {'sensitivity': sens, 'specificity': spec, 'tp': tp, 'fn': fn, 'tn': tn, 'fp': fp}
@@ -178,12 +212,22 @@ def scores(y, p):
 
 def models():
     return {
-        'Random forest (all features)': (FEATURES, lambda: RandomForestClassifier(
-            n_estimators=200, min_samples_leaf=3, class_weight='balanced', random_state=0)),
-        'Decision tree, depth 4 (ESP32-sized)': (FEATURES, lambda: DecisionTreeClassifier(
-            max_depth=4, class_weight='balanced', random_state=0)),
-        'Random forest (impact only, no stillness)': (IMPACT_ONLY, lambda: RandomForestClassifier(
-            n_estimators=200, min_samples_leaf=3, class_weight='balanced', random_state=0)),
+        'Random forest (all features)': (
+            FEATURES,
+            lambda: RandomForestClassifier(
+                n_estimators=200, min_samples_leaf=3, class_weight='balanced', random_state=0
+            ),
+        ),
+        'Decision tree, depth 4 (ESP32-sized)': (
+            FEATURES,
+            lambda: DecisionTreeClassifier(max_depth=4, class_weight='balanced', random_state=0),
+        ),
+        'Random forest (impact only, no stillness)': (
+            IMPACT_ONLY,
+            lambda: RandomForestClassifier(
+                n_estimators=200, min_samples_leaf=3, class_weight='balanced', random_state=0
+            ),
+        ),
     }
 
 
@@ -196,21 +240,26 @@ def cross_validate(X, y, groups, info):
         for train, test in GroupKFold(n_splits=5).split(X, y, groups):
             clf = make().fit(X[train][:, idx], y[train])
             pred[test] = clf.predict(X[test][:, idx])
-        results[name] = {'all': scores(y, pred),
-                         'elderly_adl': scores(y[elderly], pred[elderly])}
+        results[name] = {'all': scores(y, pred), 'elderly_adl': scores(y[elderly], pred[elderly])}
     return results
 
 
 def fmt(s):
-    return f"{s['sensitivity'] * 100:5.1f}% falls caught ({s['tp']}/{s['tp'] + s['fn']}), " \
-           f"{s['specificity'] * 100:5.1f}% normal correctly ignored ({s['tn']}/{s['tn'] + s['fp']})"
+    return (
+        f'{s["sensitivity"] * 100:5.1f}% falls caught ({s["tp"]}/{s["tp"] + s["fn"]}), '
+        f'{s["specificity"] * 100:5.1f}% normal correctly ignored ({s["tn"]}/{s["tn"] + s["fp"]})'
+    )
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument('--sisfall', type=Path, default=Path('.context/datasets/sisfall'))
     parser.add_argument('--ours', type=Path, default=Path('recordings'))
-    parser.add_argument('--since', default='20261214T16', help='our recordings made with the LSM6DSOX')
+    parser.add_argument(
+        '--since', default='20261214T16', help='our recordings made with the LSM6DSOX'
+    )
     parser.add_argument('--out', type=Path, default=Path('recordings/ml-results.json'))
     args = parser.parse_args()
 
@@ -219,25 +268,33 @@ def main():
     falls = [it for it in sis if it['kind'] == 'F']
     peaks = np.array([np.linalg.norm(it['acc'], axis=1).max() for it in falls])
     stage_a = (peaks >= CANDIDATE_G).mean()
-    print(f'{len(sis)} SisFall recordings ({len(falls)} falls); Stage A keeps '
-          f'{stage_a * 100:.1f}% of falls (peak >= {CANDIDATE_G} g)')
+    print(
+        f'{len(sis)} SisFall recordings ({len(falls)} falls); Stage A keeps '
+        f'{stage_a * 100:.1f}% of falls (peak >= {CANDIDATE_G} g)'
+    )
 
     X, y, groups, info, skipped = events(sis)
-    print(f'{len(y)} candidate events ({int(y.sum())} falls, {int((y == 0).sum())} normal); '
-          f'{skipped} skipped (too close to start/end)')
+    print(
+        f'{len(y)} candidate events ({int(y.sum())} falls, {int((y == 0).sum())} normal); '
+        f'{skipped} skipped (too close to start/end)'
+    )
 
     print('\nCross-validation on SisFall (5 folds, test people never seen in training):')
     cv = cross_validate(X, y, groups, info)
     for name, r in cv.items():
-        print(f'  {name}\n    all people:   {fmt(r["all"])}\n    elderly ADLs: '
-              f'{r["elderly_adl"]["specificity"] * 100:.1f}% normal correctly ignored '
-              f'({r["elderly_adl"]["tn"]}/{r["elderly_adl"]["tn"] + r["elderly_adl"]["fp"]})')
+        print(
+            f'  {name}\n    all people:   {fmt(r["all"])}\n    elderly ADLs: '
+            f'{r["elderly_adl"]["specificity"] * 100:.1f}% normal correctly ignored '
+            f'({r["elderly_adl"]["tn"]}/{r["elderly_adl"]["tn"] + r["elderly_adl"]["fp"]})'
+        )
 
     ours = load_ours(args.ours, args.since)
     Xo, yo, _, info_o, skipped_o = events(ours)
-    print(f'\nOur LSM6DSOX recordings: {len(ours)} recordings -> {len(yo)} candidate events '
-          f'({int(yo.sum())} falls, {int((yo == 0).sum())} normal); {skipped_o} skipped '
-          f'(recording ended < {POST_REQUIRED_S:.0f} s after the impact)')
+    print(
+        f'\nOur LSM6DSOX recordings: {len(ours)} recordings -> {len(yo)} candidate events '
+        f'({int(yo.sum())} falls, {int((yo == 0).sum())} normal); {skipped_o} skipped '
+        f'(recording ended < {POST_REQUIRED_S:.0f} s after the impact)'
+    )
     test = {}
     final = {}
     for name, (cols, make) in models().items():
@@ -246,8 +303,12 @@ def main():
         final[name] = clf
         if len(yo):
             p = clf.predict(Xo[:, idx])
-            test[name] = {'scores': scores(yo, p), 'events': [
-                {**d, 'label': int(t), 'pred': int(q)} for d, t, q in zip(info_o, yo, p)]}
+            test[name] = {
+                'scores': scores(yo, p),
+                'events': [
+                    {**d, 'label': int(t), 'pred': int(q)} for d, t, q in zip(info_o, yo, p)
+                ],
+            }
             print(f'  {name}: {fmt(test[name]["scores"])}')
 
     tree = final['Decision tree, depth 4 (ESP32-sized)']
@@ -259,12 +320,21 @@ def main():
         print(f'  {k:<16} {v:.3f}')
     print('\nDecision tree (small enough for the ESP32):\n' + tree_text)
 
-    args.out.write_text(json.dumps({
-        'candidate_g': CANDIDATE_G, 'stage_a_fall_recall': stage_a,
-        'sisfall_events': {'falls': int(y.sum()), 'normal': int((y == 0).sum())},
-        'cross_validation': cv, 'ours_test': test,
-        'feature_importance': importance, 'tree': tree_text,
-    }, indent=2, default=float))
+    args.out.write_text(
+        json.dumps(
+            {
+                'candidate_g': CANDIDATE_G,
+                'stage_a_fall_recall': stage_a,
+                'sisfall_events': {'falls': int(y.sum()), 'normal': int((y == 0).sum())},
+                'cross_validation': cv,
+                'ours_test': test,
+                'feature_importance': importance,
+                'tree': tree_text,
+            },
+            indent=2,
+            default=float,
+        )
+    )
     with (args.out.parent / 'fall_models.pkl').open('wb') as f:
         pickle.dump({'features': FEATURES, 'models': final}, f)
     print(f'Results saved to {args.out}')

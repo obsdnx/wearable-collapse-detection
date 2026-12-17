@@ -1,14 +1,15 @@
 """Heart-rate page: beat detection on synthetic pulses and recording files.
 
-  .venv/bin/python -m unittest tests.test_heart_rate
+.venv/bin/python -m unittest tests.test_heart_rate
 """
+
 import json
 import math
-from pathlib import Path
 import random
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import heart_rate_page as hp  # noqa: E402
@@ -21,7 +22,7 @@ def pulse(bpm, seconds, dc=120000, amp=800, noise=60, seed=0):
     for n in range(int(seconds * hp.FS)):
         t = n / hp.FS
         since = (t * bpm / 60) % 1 * 60 / bpm  # seconds since this beat started
-        beat = math.exp(-((since - 0.15) / 0.12) ** 2)  # systolic dip, about 0.25 s wide
+        beat = math.exp(-(((since - 0.15) / 0.12) ** 2))  # systolic dip, about 0.25 s wide
         drift = 1500 * math.sin(2 * math.pi * 0.25 * t)  # breathing, 15 per minute
         out.append(int(dc + drift - amp * beat + rng.gauss(0, noise)))
     return out

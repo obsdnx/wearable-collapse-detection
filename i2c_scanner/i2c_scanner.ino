@@ -6,9 +6,9 @@
 
 #include <Wire.h>
 
-#define PIN_SDA      18
-#define PIN_SCL      5
-#define SERIAL_BAUD  115200
+#define PIN_SDA 18
+#define PIN_SCL 5
+#define SERIAL_BAUD 115200
 
 void setup() {
     Serial.begin(SERIAL_BAUD);

@@ -19,18 +19,22 @@ struct Run {
         }
         now += 10;
     }
-    void upright(int n) {  // standing with gentle sway (realistic, not perfectly still)
-        for (int k = 0; k < n; ++k) sample(0.05f * std::sin(k * 0.3f), 0, 1 + 0.05f * std::cos(k * 0.2f), 5);
+    void upright(int n) { // standing with gentle sway (realistic, not perfectly still)
+        for (int k = 0; k < n; ++k)
+            sample(0.05f * std::sin(k * 0.3f), 0, 1 + 0.05f * std::cos(k * 0.2f), 5);
     }
     void walking(int n) {
-        for (int k = 0; k < n; ++k) sample(0.3f * std::sin(k * 0.6f), 0, 1 + 0.4f * std::sin(k * 1.2f), 60);
+        for (int k = 0; k < n; ++k)
+            sample(0.3f * std::sin(k * 0.6f), 0, 1 + 0.4f * std::sin(k * 1.2f), 60);
     }
-    void lying(int n) { for (int k = 0; k < n; ++k) sample(1, 0, 0, 0); }
+    void lying(int n) {
+        for (int k = 0; k < n; ++k) sample(1, 0, 0, 0);
+    }
     void impact(float g) { sample(0, 0, g, 200); }
 };
 
 int main() {
-    static Run fall, stumble, normal, gap, twoPeaks, separated;  // static: 24 KB ring buffers
+    static Run fall, stumble, normal, gap, twoPeaks, separated; // static: 24 KB ring buffers
 
     // Upright, impact, then lying still for 7 s: a fall.
     fall.upright(300);

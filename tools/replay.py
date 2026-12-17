@@ -5,17 +5,18 @@ The detector is compiled from fall_detection/fall_detector.h, so results match
 the ESP32 logic exactly. Each settings set below is a copy of config.h with a
 few values replaced; nothing in the firmware folder is modified.
 """
+
 import argparse
 import csv
 import html
 import json
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import webbrowser
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FIRMWARE = ROOT / 'fall_detection'
@@ -23,10 +24,19 @@ FIRMWARE = ROOT / 'fall_detection'
 SETTINGS = [
     ('current', 'Firmware: below 0.9 g for 20 ms', {}),
     ('mid', 'Below 0.7 g for 100 ms', {'FREEFALL_THRESHOLD_G': '0.7f', 'FREEFALL_MIN_MS': '100U'}),
-    ('original', 'Original: below 0.5 g for 80 ms', {'FREEFALL_THRESHOLD_G': '0.5f', 'FREEFALL_MIN_MS': '80U'}),
+    (
+        'original',
+        'Original: below 0.5 g for 80 ms',
+        {'FREEFALL_THRESHOLD_G': '0.5f', 'FREEFALL_MIN_MS': '80U'},
+    ),
 ]
-STAGES = ['No low-g', 'Low-g too short', 'No impact after low-g',
-          'Impact, but not still long enough', 'Fall detected']
+STAGES = [
+    'No low-g',
+    'Low-g too short',
+    'No impact after low-g',
+    'Impact, but not still long enough',
+    'Fall detected',
+]
 
 
 def build(overrides, workdir):
@@ -39,8 +49,19 @@ def build(overrides, workdir):
     (workdir / 'config.h').write_text(config)
     shutil.copy(FIRMWARE / 'fall_detector.h', workdir)
     binary = workdir / 'replay'
-    subprocess.run(['c++', '-std=c++17', '-O2', '-I', str(workdir),
-                    str(ROOT / 'tools/replay_detector.cpp'), '-o', str(binary)], check=True)
+    subprocess.run(
+        [
+            'c++',
+            '-std=c++17',
+            '-O2',
+            '-I',
+            str(workdir),
+            str(ROOT / 'tools/replay_detector.cpp'),
+            '-o',
+            str(binary),
+        ],
+        check=True,
+    )
     return binary
 
 
@@ -72,13 +93,17 @@ def verdict(expected, falls):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--recordings', type=Path, default=ROOT / 'recordings')
-    parser.add_argument('--since', default='', help='only folders whose name sorts at/after this, e.g. 20261127')
+    parser.add_argument(
+        '--since', default='', help='only folders whose name sorts at/after this, e.g. 20261127'
+    )
     parser.add_argument('--output', type=Path, help='default: <recordings>/report.html')
     parser.add_argument('--no-browser', action='store_true')
     args = parser.parse_args()
     output = args.output or args.recordings / 'report.html'
 
-    folders = sorted(p.parent for p in args.recordings.glob('*/session.json') if p.parent.name >= args.since)
+    folders = sorted(
+        p.parent for p in args.recordings.glob('*/session.json') if p.parent.name >= args.since
+    )
     if not folders:
         raise SystemExit('No recordings found.')
     with tempfile.TemporaryDirectory() as tmp:
@@ -87,27 +112,39 @@ def main():
         for folder in folders:
             meta, rows = load(folder)
             bad = problem(meta, rows)
-            feed = ''.join(f"{r['t_ms']} {r['ax']} {r['ay']} {r['az']} {r['gx']} {r['gy']} {r['gz']}\n"
-                           for r in rows)
+            feed = ''.join(
+                f'{r["t_ms"]} {r["ax"]} {r["ay"]} {r["az"]} {r["gx"]} {r["gy"]} {r["gz"]}\n'
+                for r in rows
+            )
             results = {}
             for key, binary in binaries.items():
-                out = subprocess.run([binary], input=feed, capture_output=True, text=True, check=True)
+                out = subprocess.run(
+                    [binary], input=feed, capture_output=True, text=True, check=True
+                )
                 stage, falls = map(int, out.stdout.split())
                 results[key] = {'stage': stage, 'falls': falls}
             t0 = int(rows[0]['t_ms']) if rows else 0
-            records.append({
-                'name': folder.name, 'label': meta.get('label', ''),
-                'time': meta.get('started_utc', '')[11:19],
-                'expected': meta.get('expected_fall') or 'unknown',
-                'notes': meta.get('notes', ''), 'problem': bad,
-                'markers': [m['device_t_ms'] for m in meta.get('markers', []) if m.get('device_t_ms') is not None],
-                'results': results,
-                't': [round((int(r['t_ms']) - t0) / 1000, 3) for r in rows],
-                'a': [round(float(r['accel_g']), 3) for r in rows],
-                'g': [round(float(r['gyro_dps'])) for r in rows],
-                's': [r['state'] for r in rows],
-                't0': t0,
-            })
+            records.append(
+                {
+                    'name': folder.name,
+                    'label': meta.get('label', ''),
+                    'time': meta.get('started_utc', '')[11:19],
+                    'expected': meta.get('expected_fall') or 'unknown',
+                    'notes': meta.get('notes', ''),
+                    'problem': bad,
+                    'markers': [
+                        m['device_t_ms']
+                        for m in meta.get('markers', [])
+                        if m.get('device_t_ms') is not None
+                    ],
+                    'results': results,
+                    't': [round((int(r['t_ms']) - t0) / 1000, 3) for r in rows],
+                    'a': [round(float(r['accel_g']), 3) for r in rows],
+                    'g': [round(float(r['gyro_dps'])) for r in rows],
+                    's': [r['state'] for r in rows],
+                    't0': t0,
+                }
+            )
 
     print_summary(records)
     output.write_text(render(records))
@@ -124,7 +161,9 @@ def print_summary(records):
         normal = [r for r in usable if r['expected'] == 'no']
         caught = sum(r['results'][key]['falls'] > 0 for r in falls)
         false_alarms = sum(r['results'][key]['falls'] > 0 for r in normal)
-        print(f'  {title}: caught {caught}/{len(falls)} falls, {false_alarms}/{len(normal)} false alarms')
+        print(
+            f'  {title}: caught {caught}/{len(falls)} falls, {false_alarms}/{len(normal)} false alarms'
+        )
 
 
 def render(records):
@@ -135,27 +174,44 @@ def render(records):
         normal = [r for r in usable if r['expected'] == 'no']
         caught = sum(r['results'][key]['falls'] > 0 for r in falls)
         alarms = sum(r['results'][key]['falls'] > 0 for r in normal)
-        score_rows.append(f'<tr><td>{html.escape(title)}</td><td class="num">{caught} of {len(falls)}</td>'
-                          f'<td class="num">{alarms} of {len(normal)}</td></tr>')
+        score_rows.append(
+            f'<tr><td>{html.escape(title)}</td><td class="num">{caught} of {len(falls)}</td>'
+            f'<td class="num">{alarms} of {len(normal)}</td></tr>'
+        )
     table_rows = []
     for r in records:
         cells = []
         for key, _, _ in SETTINGS:
             res = r['results'][key]
-            kind, text = ('neutral', 'not scored') if r['problem'] else verdict(r['expected'], res['falls'])
-            cells.append(f'<td><span class="badge {kind}">{text}</span>'
-                         f'<div class="muted">{STAGES[res["stage"]]}</div></td>')
-        note = f'<div class="warn">⚠ Not scored: {html.escape(r["problem"])}</div>' if r['problem'] else ''
-        table_rows.append(f'<tr><td><a href="#{r["name"]}">{html.escape(r["label"])}</a>'
-                          f'<div class="muted">{r["time"]} UTC</div>{note}</td>'
-                          f'<td>{html.escape(r["expected"])}</td>{"".join(cells)}</tr>')
+            kind, text = (
+                ('neutral', 'not scored') if r['problem'] else verdict(r['expected'], res['falls'])
+            )
+            cells.append(
+                f'<td><span class="badge {kind}">{text}</span>'
+                f'<div class="muted">{STAGES[res["stage"]]}</div></td>'
+            )
+        note = (
+            f'<div class="warn">⚠ Not scored: {html.escape(r["problem"])}</div>'
+            if r['problem']
+            else ''
+        )
+        table_rows.append(
+            f'<tr><td><a href="#{r["name"]}">{html.escape(r["label"])}</a>'
+            f'<div class="muted">{r["time"]} UTC</div>{note}</td>'
+            f'<td>{html.escape(r["expected"])}</td>{"".join(cells)}</tr>'
+        )
     headers = ''.join(f'<th>{html.escape(title)}</th>' for _, title, _ in SETTINGS)
     data = json.dumps(records, separators=(',', ':'))
     stages = json.dumps(STAGES)
     settings = json.dumps([[k, t] for k, t, _ in SETTINGS])
-    return TEMPLATE.replace('%SCORES%', ''.join(score_rows)).replace('%HEADERS%', headers) \
-        .replace('%ROWS%', ''.join(table_rows)).replace('%DATA%', data.replace('</', '<\\/')) \
-        .replace('%STAGES%', stages).replace('%SETTINGS%', settings)
+    return (
+        TEMPLATE.replace('%SCORES%', ''.join(score_rows))
+        .replace('%HEADERS%', headers)
+        .replace('%ROWS%', ''.join(table_rows))
+        .replace('%DATA%', data.replace('</', '<\\/'))
+        .replace('%STAGES%', stages)
+        .replace('%SETTINGS%', settings)
+    )
 
 
 TEMPLATE = """<!doctype html>

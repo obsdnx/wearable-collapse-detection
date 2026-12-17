@@ -1,12 +1,12 @@
 import http.client
-from http.server import ThreadingHTTPServer
 import json
-from pathlib import Path
 import socket
 import tempfile
 import threading
 import time
 import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 from tools.collect import Collector, TcpLink, make_handler
 from tools.record_imu import stream_token
@@ -39,8 +39,10 @@ class CollectorTests(unittest.TestCase):
         self.assertIsNone(c.stop())
         folder = next(self.out.iterdir())
         meta = json.loads((folder / 'session.json').read_text())
-        self.assertEqual((meta['label'], meta['expected_fall'], meta['notes']),
-                         ('fall_forward', 'yes', 'left wrist'))
+        self.assertEqual(
+            (meta['label'], meta['expected_fall'], meta['notes']),
+            ('fall_forward', 'yes', 'left wrist'),
+        )
         self.assertEqual((meta['samples'], meta['fall_events'], meta['skipped_lines']), (2, 1, 1))
         self.assertEqual(meta['markers'][0]['device_t_ms'], 10)
         self.assertEqual(meta['markers'][0]['note'], 'fell now')
@@ -77,6 +79,7 @@ class CollectorTests(unittest.TestCase):
                 conn.sendall(''.join(row(start + i * 10) + '\n' for i in range(5)).encode())
                 time.sleep(0.2)
                 conn.close()
+
         threading.Thread(target=fake_esp32, daemon=True).start()
 
         c = Collector('127.0.0.1', port, self.out)
@@ -115,7 +118,9 @@ class SecurityTests(unittest.TestCase):
 
     def test_page_key_cookie_and_headers(self):
         with tempfile.TemporaryDirectory() as tmp:
-            httpd = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(Collector('127.0.0.1', 1, tmp), 'secret'))
+            httpd = ThreadingHTTPServer(
+                ('127.0.0.1', 0), make_handler(Collector('127.0.0.1', 1, tmp), 'secret')
+            )
             threading.Thread(target=httpd.serve_forever, daemon=True).start()
             port = httpd.server_address[1]
 

@@ -17,38 +17,38 @@ enum AiFeature {
 };
 
 inline bool aiTreePredictsFall(const float f[AI_FEATURE_COUNT]) {
-    if (f[9] <= 41.381289f) {  // tilt_change_deg
-        if (f[0] <= 8.824297f) {  // peak_g
-            if (f[9] <= 28.840405f) {  // tilt_change_deg
-                if (f[3] <= 341.151047f) {  // jerk_gps
+    if (f[9] <= 41.381289f) {              // tilt_change_deg
+        if (f[0] <= 8.824297f) {           // peak_g
+            if (f[9] <= 28.840405f) {      // tilt_change_deg
+                if (f[3] <= 341.151047f) { // jerk_gps
                     return false;
                 }
                 return false;
             }
-            if (f[0] <= 5.082650f) {  // peak_g
+            if (f[0] <= 5.082650f) { // peak_g
                 return false;
             }
             return true;
         }
-        if (f[6] <= 0.098480f) {  // post_std_g
+        if (f[6] <= 0.098480f) { // post_std_g
             return true;
         }
         return false;
     }
-    if (f[7] <= 13.415811f) {  // post_gyro_dps
-        if (f[0] <= 2.051011f) {  // peak_g
-            if (f[4] <= 137.074913f) {  // gyro_peak_dps
+    if (f[7] <= 13.415811f) {          // post_gyro_dps
+        if (f[0] <= 2.051011f) {       // peak_g
+            if (f[4] <= 137.074913f) { // gyro_peak_dps
                 return false;
             }
             return true;
         }
-        if (f[5] <= 0.007793f) {  // pre_std_g
+        if (f[5] <= 0.007793f) { // pre_std_g
             return false;
         }
         return true;
     }
-    if (f[5] <= 0.154409f) {  // pre_std_g
-        if (f[0] <= 3.731587f) {  // peak_g
+    if (f[5] <= 0.154409f) {     // pre_std_g
+        if (f[0] <= 3.731587f) { // peak_g
             return false;
         }
         return true;

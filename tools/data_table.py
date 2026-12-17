@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Summarise every recording in one table and save it as a PDF (via Chrome)."""
+
 import argparse
 import csv
-from datetime import datetime
 import html
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
@@ -45,8 +46,13 @@ def summarise(folder):
     }
     if accel:
         peak_at = accel.index(max(accel))
-        s['still_s'] = longest_run_ms(rows[peak_at:], lambda r: abs(float(r['accel_g']) - 1) <= 0.2
-                                      and float(r['gyro_dps']) <= 20) / 1000
+        s['still_s'] = (
+            longest_run_ms(
+                rows[peak_at:],
+                lambda r: abs(float(r['accel_g']) - 1) <= 0.2 and float(r['gyro_dps']) <= 20,
+            )
+            / 1000
+        )
     if len(rows) < 50:
         s['usable'] = 'no: no data'
     elif s['expected'] == 'yes' and s['peak'] < 1.7 and s['lowest'] > 0.6:
@@ -74,7 +80,8 @@ def render(items, since):
             f'<td class="n">{fmt(i["lowest"], ".2f")}</td><td class="n">{i["low_ms"]}</td>'
             f'<td class="n">{fmt(i["still_s"], ".1f")}</td><td class="n">{i["detected"]}</td>'
             f'<td class="n">{i["gaps"]}</td><td class="n">{i["reconnects"]}</td>'
-            f'<td>{html.escape(i["usable"])}</td><td>{html.escape(i["notes"])}</td></tr>')
+            f'<td>{html.escape(i["usable"])}</td><td>{html.escape(i["notes"])}</td></tr>'
+        )
     scope = f' since {since}' if since else ''
     return f"""<!doctype html><html><head><meta charset="utf-8"><title>Collected fall data</title><style>
 @page {{ size: A4 landscape; margin: 12mm; }}
@@ -109,20 +116,33 @@ generated {datetime.now():%d %b %Y %H:%M} · times are UTC · grey rows are not 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--recordings', type=Path, default=ROOT / 'recordings')
-    parser.add_argument('--since', default='', help='only folders whose name sorts at/after this, e.g. 20261127')
+    parser.add_argument(
+        '--since', default='', help='only folders whose name sorts at/after this, e.g. 20261127'
+    )
     parser.add_argument('--output', type=Path, help='default: <recordings>/data-summary.pdf')
     args = parser.parse_args()
     output = (args.output or args.recordings / 'data-summary.pdf').resolve()
-    folders = sorted(p.parent for p in args.recordings.glob('*/session.json') if p.parent.name >= args.since)
+    folders = sorted(
+        p.parent for p in args.recordings.glob('*/session.json') if p.parent.name >= args.since
+    )
     if not folders:
         raise SystemExit('No recordings found.')
     page = render([summarise(f) for f in folders], args.since)
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / 'table.html'
         source.write_text(page)
-        subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--no-pdf-header-footer',
-                        f'--print-to-pdf={output}', source.as_uri()],
-                       check=True, capture_output=True)
+        subprocess.run(
+            [
+                CHROME,
+                '--headless=new',
+                '--disable-gpu',
+                '--no-pdf-header-footer',
+                f'--print-to-pdf={output}',
+                source.as_uri(),
+            ],
+            check=True,
+            capture_output=True,
+        )
     print(f'{len(folders)} recordings -> {output}')
 
 

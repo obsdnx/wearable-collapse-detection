@@ -8,30 +8,31 @@ computes the heart rate on the Mac and serves a page on this computer only.
 
 Recordings: recordings/hr_<time>_<label>/samples.csv (+ session.json); gitignored.
 """
+
 import argparse
 import csv
-from collections import deque
-from datetime import datetime, timezone
 import glob
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
-from pathlib import Path
 import re
 import statistics
 import threading
 import time
 import webbrowser
+from collections import deque
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
-FS = 50.0                 # samples per second from the sensor
-FINGER_IR_MIN = 50000     # infrared level with a fingertip on the sensor
+FS = 50.0  # samples per second from the sensor
+FINGER_IR_MIN = 50000  # infrared level with a fingertip on the sensor
 BPM_MIN, BPM_MAX = 40, 210
 REFRACTORY_S = 60 / BPM_MAX
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def utc_now():
-    return datetime.now(timezone.utc).isoformat(timespec='milliseconds')
+    return datetime.now(UTC).isoformat(timespec='milliseconds')
 
 
 class Biquad:
@@ -51,8 +52,13 @@ class Biquad:
         self.y = [0.0, 0.0]
 
     def __call__(self, x):
-        y = (self.b[0] * x + self.b[1] * self.x[0] + self.b[2] * self.x[1]
-             - self.a[0] * self.y[0] - self.a[1] * self.y[1])
+        y = (
+            self.b[0] * x
+            + self.b[1] * self.x[0]
+            + self.b[2] * self.x[1]
+            - self.a[0] * self.y[0]
+            - self.a[1] * self.y[1]
+        )
         self.x = [x, self.x[0]]
         self.y = [y, self.y[0]]
         return y
@@ -78,8 +84,11 @@ class HeartRate:
         self.reset()
 
     def reset(self):
-        self.filters = [Biquad('high', 0.5, self.fs), Biquad('high', 0.5, self.fs),
-                        Biquad('low', 3.5, self.fs)]
+        self.filters = [
+            Biquad('high', 0.5, self.fs),
+            Biquad('high', 0.5, self.fs),
+            Biquad('low', 3.5, self.fs),
+        ]
         self.first = None
         self.prev = [0.0, 0.0]
         self.envelope = 0.0
@@ -98,17 +107,21 @@ class HeartRate:
         self.n += 1
         if self.first is None:
             self.first = float(ir)  # start the filters from zero, not a huge step
-        x = self.first - ir         # inverted
+        x = self.first - ir  # inverted
         for f in self.filters:
             x = f(x)
-        if self.n < 2 * self.fs:    # filters settle for 2 s after the finger arrives
+        if self.n < 2 * self.fs:  # filters settle for 2 s after the finger arrives
             return x
         self.envelope = max(abs(x), self.envelope * self.decay)
         p2, p1 = self.prev
         self.prev = [p1, x]
         t = self.n / self.fs
         if p1 > p2 and p1 >= x and p1 > 0.6 * self.envelope:
-            min_gap = max(REFRACTORY_S, 0.6 * statistics.median(self.intervals)) if self.intervals else REFRACTORY_S
+            min_gap = (
+                max(REFRACTORY_S, 0.6 * statistics.median(self.intervals))
+                if self.intervals
+                else REFRACTORY_S
+            )
             if self.last_beat is None or t - self.last_beat >= min_gap:
                 if self.last_beat is not None:
                     gap = t - self.last_beat
@@ -152,16 +165,28 @@ class Station:
         with self.lock:
             if self.session:
                 return 'Already recording. Press Stop first.'
-            stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+            stamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')
             folder = self.out_dir / f'hr_{stamp}_{re.sub(r"[^a-zA-Z0-9_-]+", "_", label)[:40]}'
             folder.mkdir(parents=True)
             f = (folder / 'samples.csv').open('x', newline='')
             w = csv.writer(f)
             w.writerow(['host_time_utc', 't_ms', 'red', 'ir', 'finger', 'bpm'])
-            self.session = {'folder': folder, 'file': f, 'writer': w, 'rows': 0, 'bpms': [],
-                            'started': time.monotonic(), 'resets_at_start': self.resets,
-                            'meta': {'label': label, 'notes': notes.strip(), 'started_utc': utc_now(),
-                                     'port': self.port, 'sample_rate_hz': FS}}
+            self.session = {
+                'folder': folder,
+                'file': f,
+                'writer': w,
+                'rows': 0,
+                'bpms': [],
+                'started': time.monotonic(),
+                'resets_at_start': self.resets,
+                'meta': {
+                    'label': label,
+                    'notes': notes.strip(),
+                    'started_utc': utc_now(),
+                    'port': self.port,
+                    'sample_rate_hz': FS,
+                },
+            }
         return None
 
     def stop(self):
@@ -172,10 +197,13 @@ class Station:
             self.session = None
             s['file'].close()
             b = s['bpms']
-            s['meta'].update(ended_utc=utc_now(), samples=s['rows'],
-                             elapsed_s=round(time.monotonic() - s['started'], 1),
-                             sensor_resets=self.resets - s['resets_at_start'],
-                             median_bpm=round(statistics.median(b), 1) if b else None)
+            s['meta'].update(
+                ended_utc=utc_now(),
+                samples=s['rows'],
+                elapsed_s=round(time.monotonic() - s['started'], 1),
+                sensor_resets=self.resets - s['resets_at_start'],
+                median_bpm=round(statistics.median(b), 1) if b else None,
+            )
             (s['folder'] / 'session.json').write_text(json.dumps(s['meta'], indent=2) + '\n')
         return None
 
@@ -202,14 +230,16 @@ class Station:
             bpm = self.hr.bpm
             s = self.session
             if s:
-                s['writer'].writerow([utc_now(), t_ms, red, ir, int(self.hr.finger),
-                                      f'{bpm:.1f}' if bpm else ''])
+                s['writer'].writerow(
+                    [utc_now(), t_ms, red, ir, int(self.hr.finger), f'{bpm:.1f}' if bpm else '']
+                )
                 s['rows'] += 1
                 if bpm and s['rows'] % int(FS) == 0:
                     s['bpms'].append(bpm)
 
     def reader(self):
         import serial
+
         while True:
             port = self.port or next(iter(sorted(glob.glob('/dev/cu.usbmodem*'))), None)
             if not port:
@@ -240,12 +270,21 @@ class Station:
             fresh = time.time() - self.last_sample_at < 2
             bpm = self.hr.bpm
             return {
-                'connected': self.connected, 'streaming': fresh,
-                'finger': self.hr.finger and fresh, 'bpm': round(bpm) if bpm and fresh else None,
-                'ir': self.ir, 'resets': self.resets, 'messages': list(self.messages),
+                'connected': self.connected,
+                'streaming': fresh,
+                'finger': self.hr.finger and fresh,
+                'bpm': round(bpm) if bpm and fresh else None,
+                'ir': self.ir,
+                'resets': self.resets,
+                'messages': list(self.messages),
                 'wave': [round(v, 1) for v in list(self.wave)[::2]],
-                'recording': {'label': s['meta']['label'], 'rows': s['rows'],
-                              'elapsed': round(time.monotonic() - s['started'])} if s else None,
+                'recording': {
+                    'label': s['meta']['label'],
+                    'rows': s['rows'],
+                    'elapsed': round(time.monotonic() - s['started']),
+                }
+                if s
+                else None,
                 'history': self.history(),
             }
 
@@ -256,11 +295,16 @@ class Station:
                 m = json.loads(p.read_text())
             except (OSError, ValueError):
                 continue
-            items.append({k: m.get(k) for k in ('started_utc', 'label', 'elapsed_s', 'median_bpm', 'sensor_resets')})
+            items.append(
+                {
+                    k: m.get(k)
+                    for k in ('started_utc', 'label', 'elapsed_s', 'median_bpm', 'sensor_resets')
+                }
+            )
         return items
 
 
-PAGE = r'''<!doctype html><html><head><meta charset="utf-8"><title>Heart rate</title>
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>Heart rate</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 body{font-family:-apple-system,system-ui,sans-serif;margin:0;background:#f4f5f7;color:#1d2433}
@@ -335,7 +379,7 @@ async function tick() {
   } catch (e) { set($('conn'), 'bad', 'Page server stopped'); }
 }
 setInterval(tick, 250); tick();
-</script></body></html>'''
+</script></body></html>"""
 
 
 def make_handler(station):
@@ -349,8 +393,10 @@ def make_handler(station):
             self.send_header('Content-Type', ctype)
             self.send_header('Content-Length', str(len(data)))
             self.send_header('X-Frame-Options', 'DENY')
-            self.send_header('Content-Security-Policy',
-                             "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+            self.send_header(
+                'Content-Security-Policy',
+                "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'",
+            )
             self.end_headers()
             self.wfile.write(data)
 
@@ -381,11 +427,14 @@ def make_handler(station):
 
         def log_message(self, *args):
             pass
+
     return Handler
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     p.add_argument('--port', help='serial port (default: first /dev/cu.usbmodem*)')
     p.add_argument('--http-port', type=int, default=8770)
     p.add_argument('--out', type=Path, default=ROOT / 'recordings')

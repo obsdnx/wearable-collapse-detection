@@ -5,31 +5,32 @@ Keeps one connection to the ESP32 (Wi-Fi stream, or USB with --serial) and recon
 so a short Wi-Fi drop leaves a gap in the recording instead of ending it.
 Recordings use the same folder layout and CSV columns as record_imu.py.
 """
+
 import argparse
-from collections import deque
 import csv
-from datetime import datetime, timezone
 import hmac
-from http.cookies import SimpleCookie
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
-from pathlib import Path
 import re
 import secrets
 import socket
-import sys
 import subprocess
+import sys
 import tempfile
 import threading
-from concurrent.futures import ThreadPoolExecutor
 import time
-from urllib.parse import parse_qs, urlparse
 import webbrowser
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from record_imu import FIELDS, EventTracker, Timeline, parse_sample, stream_token, utc_now  # noqa: E402
 import alerts  # noqa: E402
+from record_imu import FIELDS, EventTracker, Timeline, parse_sample, stream_token, utc_now  # noqa: E402
 
 HOTSPOT_CANDIDATES = [f'172.20.10.{i}' for i in range(2, 15)]
 NO_DATA_RECONNECT_S = 5
@@ -50,12 +51,14 @@ def candidate_hosts(local_ip):
 def find_host(hosts, port):
     """First host accepting the ESP32 stream port, tried in parallel. Connections are
     closed at once: the token is only ever sent to the chosen host, never to the others."""
+
     def attempt(host):
         try:
             socket.create_connection((host, port), timeout=0.7).close()
             return host
         except OSError:
             return None
+
     with ThreadPoolExecutor(max_workers=64) as pool:
         return next((h for h in pool.map(attempt, hosts) if h), None)
 
@@ -63,20 +66,35 @@ def find_host(hosts, port):
 class MacAi:
     """Runs the firmware's AI (tools/ai_replay.cpp + fall_detection/ai_detector.h) on the
     live stream, so AI verdicts are shown even if the device's message is lost."""
+
     def __init__(self, on_result):
         root = Path(__file__).resolve().parents[1]
         self.binary = Path(tempfile.gettempdir()) / 'collect_ai_replay'
-        subprocess.run(['c++', '-std=c++17', '-O2', '-I', str(root / 'fall_detection'),
-                        str(root / 'tools/ai_replay.cpp'), '-o', str(self.binary)], check=True)
+        subprocess.run(
+            [
+                'c++',
+                '-std=c++17',
+                '-O2',
+                '-I',
+                str(root / 'fall_detection'),
+                str(root / 'tools/ai_replay.cpp'),
+                '-o',
+                str(self.binary),
+            ],
+            check=True,
+        )
         self.on_result = on_result
         self.proc = None
 
     def feed(self, row):
         if self.proc is None or self.proc.poll() is not None:
-            self.proc = subprocess.Popen([self.binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         text=True, bufsize=1)
+            self.proc = subprocess.Popen(
+                [self.binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1
+            )
             threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
-        self.proc.stdin.write(' '.join(row[k] for k in ('t_ms', 'ax', 'ay', 'az', 'gx', 'gy', 'gz')) + '\n')
+        self.proc.stdin.write(
+            ' '.join(row[k] for k in ('t_ms', 'ax', 'ay', 'az', 'gx', 'gy', 'gz')) + '\n'
+        )
 
     def reset(self):  # new connection: start a fresh detector (no bridging across gaps)
         if self.proc is not None:
@@ -99,7 +117,7 @@ class TcpLink:
     def read(self):
         try:
             chunk = self.sock.recv(4096)
-        except socket.timeout:
+        except TimeoutError:
             return None
         if chunk == b'':
             raise OSError('ESP32 closed the stream')
@@ -112,6 +130,7 @@ class TcpLink:
 class SerialLink:
     def __init__(self, port):
         import serial  # only needed for USB mode
+
         self.port = serial.Serial(baudrate=SERIAL_BAUD, timeout=0.5, exclusive=True)
         self.port.dtr = False  # opening must not reset the ESP32
         self.port.rts = False
@@ -129,7 +148,7 @@ class Collector:
     """Owns the ESP32 connection and the (at most one) active recording."""
 
     def __init__(self, host, tcp_port, output_dir, local_ip=None, serial_port=None, token=''):
-        self.host = host            # None = search the Mac's network (and hotspot range)
+        self.host = host  # None = search the Mac's network (and hotspot range)
         self.searched = False
         self.serial_port = serial_port  # USB instead of Wi-Fi
         self.token = token
@@ -142,7 +161,7 @@ class Collector:
         self.message = 'Searching for ESP32...'
         self.latest = None
         self.session = None
-        self.recent = deque(maxlen=LIVE_SECONDS * 105)   # (t_ms, accel_g, gyro_dps)
+        self.recent = deque(maxlen=LIVE_SECONDS * 105)  # (t_ms, accel_g, gyro_dps)
         self.messages = deque(maxlen=8)
         self.detections = deque(maxlen=10)  # (unix time, source, text) for the live view
         self.last_event_id = None
@@ -162,27 +181,41 @@ class Collector:
             if self.session:
                 return 'Already recording. Press Stop first.'
             safe = re.sub(r'[^a-zA-Z0-9_-]+', '_', label)[:60] or 'unlabelled'
-            stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ')
+            stamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%S_%fZ')
             folder = self.output_dir / f'{stamp}_{safe}'
             folder.mkdir(parents=True, exist_ok=False)
             csv_file = (folder / 'samples.csv').open('x', newline='')
-            writer = csv.DictWriter(csv_file, fieldnames=[
-                'host_time_utc', 'segment', 'gap_ms', 'activity_label', *FIELDS])
+            writer = csv.DictWriter(
+                csv_file,
+                fieldnames=['host_time_utc', 'segment', 'gap_ms', 'activity_label', *FIELDS],
+            )
             writer.writeheader()
             config = Path(__file__).resolve().parents[1] / 'fall_detection/config.h'
             self.session = {
-                'folder': folder, 'csv': csv_file, 'writer': writer,
+                'folder': folder,
+                'csv': csv_file,
+                'writer': writer,
                 'log': (folder / 'serial.log').open('xb'),
-                'timeline': Timeline(), 'events': EventTracker(),
-                'started': time.monotonic(), 'duration': duration,
-                'rows': 0, 'falls': 0, 'prior': 0, 'rejected': 0, 'gaps': 0,
-                'reconnects': 0, 'last_device_ms': None,
+                'timeline': Timeline(),
+                'events': EventTracker(),
+                'started': time.monotonic(),
+                'duration': duration,
+                'rows': 0,
+                'falls': 0,
+                'prior': 0,
+                'rejected': 0,
+                'gaps': 0,
+                'reconnects': 0,
+                'last_device_ms': None,
                 'meta': {
                     'started_utc': utc_now(),
-                    'port': self.serial_port or f'tcp://{self.connected_host or self.host}:{self.tcp_port}',
+                    'port': self.serial_port
+                    or f'tcp://{self.connected_host or self.host}:{self.tcp_port}',
                     'transport': 'serial' if self.serial_port else 'tcp',
-                    'baud': SERIAL_BAUD if self.serial_port else None, 'label': label,
-                    'notes': notes.strip(), 'expected_fall': expected,
+                    'baud': SERIAL_BAUD if self.serial_port else None,
+                    'label': label,
+                    'notes': notes.strip(),
+                    'expected_fall': expected,
                     'requested_duration_s': duration,
                     'label_meaning': 'User-supplied activity label, not a detector prediction',
                     'local_config_snapshot': config.read_text() if config.exists() else None,
@@ -201,12 +234,14 @@ class Collector:
             s = self.session
             if not s:
                 return 'Not recording.'
-            s['meta']['markers'].append({
-                'host_time_utc': utc_now(),
-                'elapsed_s': round(time.monotonic() - s['started'], 3),
-                'device_t_ms': s['last_device_ms'],
-                'note': note.strip() or 'mark',
-            })
+            s['meta']['markers'].append(
+                {
+                    'host_time_utc': utc_now(),
+                    'elapsed_s': round(time.monotonic() - s['started'], 3),
+                    'device_t_ms': s['last_device_ms'],
+                    'note': note.strip() or 'mark',
+                }
+            )
         return None
 
     def _finish(self, reason):
@@ -217,12 +252,18 @@ class Collector:
         s['csv'].close()
         s['log'].close()
         meta = s['meta']
-        meta.update(ended_utc=utc_now(), samples=s['rows'], fall_events=s['falls'],
-                    prior_fall_events=s['prior'], skipped_lines=s['rejected'],
-                    gaps_over_100ms=s['gaps'], reconnects=s['reconnects'],
-                    raw_counts_received=s['rows'] > 0,
-                    elapsed_s=round(time.monotonic() - s['started'], 3),
-                    stop_reason=reason)
+        meta.update(
+            ended_utc=utc_now(),
+            samples=s['rows'],
+            fall_events=s['falls'],
+            prior_fall_events=s['prior'],
+            skipped_lines=s['rejected'],
+            gaps_over_100ms=s['gaps'],
+            reconnects=s['reconnects'],
+            raw_counts_received=s['rows'] > 0,
+            elapsed_s=round(time.monotonic() - s['started'], 3),
+            stop_reason=reason,
+        )
         (s['folder'] / 'session.json').write_text(json.dumps(meta, indent=2) + '\n')
         print(f'Saved {s["rows"]} samples, {s["falls"]} detected falls ({reason})', flush=True)
         return None
@@ -264,8 +305,15 @@ class Collector:
                 return
             segment, gap = s['timeline'].update(int(row['t_ms']))
             s['gaps'] += int(gap != '' and gap > 100)
-            s['writer'].writerow(dict(host_time_utc=utc_now(), segment=segment, gap_ms=gap,
-                                      activity_label=s['meta']['label'], **row))
+            s['writer'].writerow(
+                dict(
+                    host_time_utc=utc_now(),
+                    segment=segment,
+                    gap_ms=gap,
+                    activity_label=s['meta']['label'],
+                    **row,
+                )
+            )
             s['rows'] += 1
             s['last_device_ms'] = int(row['t_ms'])
             new, prior = s['events'].observe(row, segment)
@@ -278,8 +326,14 @@ class Collector:
 
     def ai_result(self, fall, peak_g, tilt, still):
         with self.lock:
-            self.detections.append((time.time(), 'AI', f"{'FALL' if fall else 'not a fall'} "
-                                    f"({peak_g:.1f} g, tilt change {tilt:.0f} deg, still {still * 100:.0f}%)"))
+            self.detections.append(
+                (
+                    time.time(),
+                    'AI',
+                    f'{"FALL" if fall else "not a fall"} '
+                    f'({peak_g:.1f} g, tilt change {tilt:.0f} deg, still {still * 100:.0f}%)',
+                )
+            )
         if fall:
             self.alerts.trigger('AI')
 
@@ -298,12 +352,17 @@ class Collector:
             rec = None
             if s:
                 rec = {k: s[k] for k in ('rows', 'falls', 'gaps', 'reconnects')}
-                rec.update(label=s['meta']['label'], elapsed=round(time.monotonic() - s['started'], 1),
-                           duration=s['duration'], markers=len(s['meta']['markers']))
+                rec.update(
+                    label=s['meta']['label'],
+                    elapsed=round(time.monotonic() - s['started'], 1),
+                    duration=s['duration'],
+                    markers=len(s['meta']['markers']),
+                )
             latest = self.latest
             return {
                 'connected': self.connected_host is not None,
-                'host': self.connected_host, 'message': self.message,
+                'host': self.connected_host,
+                'message': self.message,
                 'state': latest['state'] if latest else None,
                 'accel_g': float(latest['accel_g']) if latest else None,
                 'gyro_dps': float(latest['gyro_dps']) if latest else None,
@@ -311,8 +370,10 @@ class Collector:
                 'live': [list(p) for p in list(self.recent)[::3]],
                 'messages': list(self.messages),
                 'alert': self.alerts.status(),
-                'detections': [{'age': round(time.time() - t, 1), 'source': src, 'text': txt}
-                               for t, src, txt in self.detections],
+                'detections': [
+                    {'age': round(time.time() - t, 1), 'source': src, 'text': txt}
+                    for t, src, txt in self.detections
+                ],
                 'history': self.history(),
             }
 
@@ -323,9 +384,22 @@ class Collector:
                 m = json.loads(path.read_text())
             except (OSError, ValueError):
                 continue
-            items.append({k: m.get(k) for k in (
-                'started_utc', 'label', 'expected_fall', 'fall_events', 'samples',
-                'elapsed_s', 'gaps_over_100ms', 'reconnects', 'stop_reason')})
+            items.append(
+                {
+                    k: m.get(k)
+                    for k in (
+                        'started_utc',
+                        'label',
+                        'expected_fall',
+                        'fall_events',
+                        'samples',
+                        'elapsed_s',
+                        'gaps_over_100ms',
+                        'reconnects',
+                        'stop_reason',
+                    )
+                }
+            )
             items[-1]['markers'] = len(m.get('markers', []))
         return items
 
@@ -335,8 +409,10 @@ class Collector:
                 return SerialLink(self.serial_port), f'USB {self.serial_port}'
             except Exception as exc:  # busy port, unplugged board, missing pyserial
                 with self.lock:
-                    self.message = (f'Cannot open {self.serial_port}: {exc}. Close Arduino '
-                                    'Serial Monitor and check the USB cable.')
+                    self.message = (
+                        f'Cannot open {self.serial_port}: {exc}. Close Arduino '
+                        'Serial Monitor and check the USB cable.'
+                    )
                 return None, None
         host = self.host or find_host(candidate_hosts(self.local_ip), self.tcp_port)
         if host:
@@ -359,8 +435,10 @@ class Collector:
             if not link:
                 if not self.serial_port:
                     with self.lock:
-                        self.message = ('ESP32 not found. Check its power and that the Mac '
-                                        'and ESP32 are on the same Wi-Fi network.')
+                        self.message = (
+                            'ESP32 not found. Check its power and that the Mac '
+                            'and ESP32 are on the same Wi-Fi network.'
+                        )
                 time.sleep(2)
                 continue
             with self.lock:
@@ -557,8 +635,8 @@ refresh(); setInterval(refresh, 500);
 
 SECURITY_HEADERS = {
     'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                               "connect-src 'self'; img-src 'self' data:; base-uri 'none'; "
-                               "form-action 'none'; frame-ancestors 'none'",
+    "connect-src 'self'; img-src 'self' data:; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'none'",
     'X-Frame-Options': 'DENY',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
@@ -598,9 +676,15 @@ def make_handler(collector, key):
             path = urlparse(self.path).path
             if self._query_key():
                 # Move the key from the address bar (history, screenshots) into a cookie.
-                return self._send(303, '', 'text/plain', [
-                    ('Location', path),
-                    ('Set-Cookie', f'k={key}; HttpOnly; SameSite=Strict; Path=/')])
+                return self._send(
+                    303,
+                    '',
+                    'text/plain',
+                    [
+                        ('Location', path),
+                        ('Set-Cookie', f'k={key}; HttpOnly; SameSite=Strict; Path=/'),
+                    ],
+                )
             if path == '/':
                 return self._send(200, PAGE, 'text/html; charset=utf-8')
             if path == '/status':
@@ -618,9 +702,12 @@ def make_handler(collector, key):
             path = urlparse(self.path).path
             try:
                 if path == '/start':
-                    error = collector.start(str(body.get('label', '')), str(body.get('notes', '')),
-                                            str(body.get('expected', 'unsure')),
-                                            float(body.get('duration') or 0))
+                    error = collector.start(
+                        str(body.get('label', '')),
+                        str(body.get('notes', '')),
+                        str(body.get('expected', 'unsure')),
+                        float(body.get('duration') or 0),
+                    )
                 elif path == '/stop':
                     error = collector.stop()
                 elif path == '/mark':
@@ -632,12 +719,17 @@ def make_handler(collector, key):
                     collector.alerts.respond('help', 'page')
                     error = None
                 elif path == '/test-alarm':
-                    error = None if collector.alerts.trigger('test button') else 'A check is already running or just ended.'
+                    error = (
+                        None
+                        if collector.alerts.trigger('test button')
+                        else 'A check is already running or just ended.'
+                    )
                 else:
                     return self._send(404, {'error': 'not found'})
             except (TypeError, ValueError, OSError) as exc:
                 error = str(exc)
             self._send(200, {'error': error})
+
     return Handler
 
 
@@ -663,24 +755,39 @@ def current_ip():
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--host', help='ESP32 IP; default searches the Mac\'s current network')
-    parser.add_argument('--serial', metavar='PORT',
-                        help='read over USB instead of Wi-Fi, e.g. /dev/cu.usbserial-110')
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument('--host', help="ESP32 IP; default searches the Mac's current network")
+    parser.add_argument(
+        '--serial',
+        metavar='PORT',
+        help='read over USB instead of Wi-Fi, e.g. /dev/cu.usbserial-110',
+    )
     parser.add_argument('--tcp-port', type=int, default=8765)
-    parser.add_argument('--token', default=None, help='stream token; default: STREAM_TOKEN in fall_detection/secrets.h')
+    parser.add_argument(
+        '--token',
+        default=None,
+        help='stream token; default: STREAM_TOKEN in fall_detection/secrets.h',
+    )
     parser.add_argument('--web-port', type=int, default=8000)
     parser.add_argument('--output-dir', type=Path, default=Path('recordings'))
-    parser.add_argument('--phone', action='store_true',
-                        help='also allow a phone on the same Wi-Fi to open the page')
+    parser.add_argument(
+        '--phone', action='store_true', help='also allow a phone on the same Wi-Fi to open the page'
+    )
     parser.add_argument('--no-browser', action='store_true')
     parser.add_argument('--key', help='reuse a link code instead of generating a new one')
     args = parser.parse_args()
 
     mac_ip = current_ip()
-    collector = Collector(args.host, args.tcp_port, args.output_dir, local_ip=mac_ip,
-                          serial_port=args.serial,
-                          token=stream_token() if args.token is None else args.token)
+    collector = Collector(
+        args.host,
+        args.tcp_port,
+        args.output_dir,
+        local_ip=mac_ip,
+        serial_port=args.serial,
+        token=stream_token() if args.token is None else args.token,
+    )
     try:
         collector.mac_ai = MacAi(collector.ai_result)
     except (OSError, subprocess.CalledProcessError) as exc:
@@ -690,9 +797,15 @@ def main():
     collector.alerts = alerts.AlertManager(config, sender)
     if sender:
         stop = threading.Event()
-        threading.Thread(target=sender.poll, args=(collector.alerts.on_telegram, stop), daemon=True).start()
-    print('Telegram alerts:', 'on' if collector.alerts.telegram_ready else
-          'off (run tools/alerts.py setup); the page and Mac alarm still work')
+        threading.Thread(
+            target=sender.poll, args=(collector.alerts.on_telegram, stop), daemon=True
+        ).start()
+    print(
+        'Telegram alerts:',
+        'on'
+        if collector.alerts.telegram_ready
+        else 'off (run tools/alerts.py setup); the page and Mac alarm still work',
+    )
     threading.Thread(target=alarm_loop, args=(collector.alerts,), daemon=True).start()
     threading.Thread(target=collector.run, daemon=True).start()
 
